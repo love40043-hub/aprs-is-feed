@@ -43,6 +43,11 @@ public final class AprsIsManager {
             Log.i(TAG, "state: " + lastStatus);
             publishStatus();
         }
+
+        @Override
+        public void onLog(String message) {
+            appendLog(message);
+        }
     };
 
     public AprsIsManager(Context context, MapView mapView) {
@@ -92,6 +97,8 @@ public final class AprsIsManager {
                     + " · filter: " + filter.describe();
             Log.i(TAG, "started: " + server + ":" + port
                     + " login=" + login + " filter=" + serverFilter);
+            appendLog(">>> start " + server + ":" + port + " login=" + login
+                    + " serverFilter=" + (serverFilter.isEmpty() ? "(none)" : serverFilter));
             publishStatus();
         } catch (Exception e) {
             Log.e(TAG, "start failed", e);
@@ -107,6 +114,7 @@ public final class AprsIsManager {
             client.stop();
         }
         lastStatus = "stopped";
+        appendLog(">>> stop");
         publishStatus();
         Log.i(TAG, "stopped");
     }
@@ -147,5 +155,32 @@ public final class AprsIsManager {
         if (listener != null) {
             listener.onStatus(lastStatus);
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Live LOG feed (client raw lines + manager events → panel LOG window)
+    // ---------------------------------------------------------------------
+
+    private volatile LogListener panelLogListener;
+
+    public interface LogListener {
+        void onLog(String message);
+    }
+
+    /** The drop-down panel subscribes here to render the LOG window. */
+    public void setLogListener(LogListener listener) {
+        this.panelLogListener = listener;
+    }
+
+    /** Marshals a log line to the panel on the UI thread. */
+    private void appendLog(String message) {
+        if (message == null) {
+            return;
+        }
+        ui.post(() -> {
+            if (panelLogListener != null) {
+                panelLogListener.onLog(message);
+            }
+        });
     }
 }

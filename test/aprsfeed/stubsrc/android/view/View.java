@@ -23,4 +23,7 @@ public class View {
     public android.content.Context getContext() {
         return null;
     }
+
+    public void setLayoutParams(ViewGroup.LayoutParams lp) {
+    }
 }

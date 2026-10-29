@@ -37,6 +37,9 @@ public final class AprsIsClient {
 
         /** Connection state changed (connected / disconnected / reconnecting). */
         void onStateChanged(boolean connected, String detail);
+
+        /** A raw server line (data or # status) — shown in the plugin LOG window. */
+        void onLog(String message);
     }
 
     /** Lightweight position carrier (decoupled from map code). */
@@ -159,6 +162,7 @@ public final class AprsIsClient {
                 listener.onStateChanged(true, server + ":" + port);
             }
             Log.i(TAG, "connected " + server + ":" + port);
+            fireLog("connected " + server + ":" + port);
 
             // Login. Empty passcode → pass -1 (read-only, accepted by many feeds).
             String pass = passcode.isEmpty() ? "-1" : passcode;
@@ -166,24 +170,35 @@ public final class AprsIsClient {
                     + " vers " + SOFTWARE + " " + VERSION + "\r\n";
             out.write(login.getBytes(StandardCharsets.US_ASCII));
             out.flush();
+            fireLog("login user=" + loginCall + " pass=" + (passcode.isEmpty() ? "-1" : "****")
+                    + " vers=" + SOFTWARE + " " + VERSION);
 
             if (!serverFilter.isEmpty()) {
                 String filter = "# filter " + serverFilter + "\r\n";
                 out.write(filter.getBytes(StandardCharsets.US_ASCII));
                 out.flush();
                 Log.i(TAG, "server filter: " + serverFilter);
+                fireLog("server filter: " + serverFilter);
+            } else {
+                fireLog("no server filter (server may push nothing until one is set)");
             }
 
             String line;
             while (!stopRequested.get() && (line = in.readLine()) != null) {
-                if (line.isEmpty() || line.charAt(0) == '#') {
-                    continue; // server greeting / stats / ack
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if (line.charAt(0) == '#') {
+                    fireLog(line);
+                    continue;
                 }
                 handleLine(line);
+                fireLog(line);
             }
             return false;
         } catch (java.net.SocketTimeoutException e) {
             Log.w(TAG, "read timeout — reconnecting");
+            fireLog("read timeout — reconnecting");
             return false;
         } finally {
             connected = false;
@@ -217,6 +232,18 @@ public final class AprsIsClient {
                     pos.latitude, pos.longitude, pos.symbolTable, pos.symbol,
                     pos.comment));
         }
+    }
+
+    /** Emits a line to the LOG listener (truncated so a busy feed cannot flood the UI). */
+    private void fireLog(String line) {
+        if (listener == null || line == null) {
+            return;
+        }
+        String s = line;
+        if (s.length() > 160) {
+            s = s.substring(0, 160);
+        }
+        listener.onLog(s);
     }
 
     /**

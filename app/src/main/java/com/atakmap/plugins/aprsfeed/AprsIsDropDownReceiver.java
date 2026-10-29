@@ -23,11 +23,14 @@ import com.atakmap.android.maps.MapView;
  *
  * <p>Allows manual configuration of the APRS-IS server (hostname or IP + port),
  * the filter callsigns (one or many, comma separated; {@code CALL} matches every
- * SSID suffix, {@code CALL-9} matches only that suffix), plus manual start / stop
- * and clear-map controls. Settings are persisted and applied on Start.</p>
+ * SSID suffix, {@code CALL-9} matches only that suffix), plus a single Start/Stop
+ * toggle button, clear-map, and a live LOG window showing raw server lines so the
+ * user can see whether data is actually arriving. Settings are persisted and
+ * applied on Start.</p>
  */
 public class AprsIsDropDownReceiver extends DropDownReceiver
-        implements DropDown.OnStateListener, AprsIsManager.StatusListener {
+        implements DropDown.OnStateListener, AprsIsManager.StatusListener,
+        AprsIsManager.LogListener {
 
     public static final String SHOW_APRSIS = "com.atakmap.plugins.aprsfeed.SHOW_APRSIS";
 
@@ -36,6 +39,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private static final int LABEL_COLOR = 0xFFB0BEC5;
     private static final int STATUS_COLOR = 0xFF80DEEA;
     private static final int TEXT_COLOR = 0xFFCCCCCC;
+    private static final int MAX_LOG_LINES = 150;
 
     private final Context pluginContext;
     private final AprsIsManager manager;
@@ -46,8 +50,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText passcodeField;
     private EditText filterField;
     private TextView statusView;
-    private Button startButton;
-    private Button stopButton;
+    private Button toggleButton;
+    private TextView logView;
+    private final java.util.ArrayList<String> logBuffer = new java.util.ArrayList<>();
     private View panelView;
     private boolean dropDownVisible;
 
@@ -66,6 +71,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         ensurePanel();
         loadFromPrefs();
         manager.setStatusListener(this);
+        manager.setLogListener(this);
+        syncToggleButton();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
@@ -142,25 +149,32 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         statusView.setPadding(0, dp(2), 0, dp(10));
         root.addView(statusView, matchWrap());
 
-        // Buttons row
+        // LOG window (raw server lines + connection events)
+        root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
+        ScrollView logScroll = new ScrollView(pluginContext);
+        logView = new TextView(pluginContext);
+        logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        logView.setTextColor(0xFF90A4AE);
+        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        logView.setPadding(dp(4), dp(2), dp(4), dp(2));
+        logScroll.addView(logView, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        logScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(160)));
+        root.addView(logScroll, matchWrap());
+
+        // Buttons row: single Start/Stop toggle + Clear Map
         LinearLayout buttons = new LinearLayout(pluginContext);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setPadding(0, dp(4), 0, 0);
 
-        startButton = new Button(pluginContext);
-        startButton.setText("Start");
-        startButton.setTextColor(Color.WHITE);
-        startButton.setBackgroundColor(0xFF1B5E20);
-        startButton.setOnClickListener(v -> onStartClicked());
-        buttons.addView(startButton, new LinearLayout.LayoutParams(0,
-                dp(44), 1f));
-
-        stopButton = new Button(pluginContext);
-        stopButton.setText("Stop");
-        stopButton.setTextColor(Color.WHITE);
-        stopButton.setBackgroundColor(0xFFB71C1C);
-        stopButton.setOnClickListener(v -> onStopClicked());
-        buttons.addView(stopButton, new LinearLayout.LayoutParams(0,
+        toggleButton = new Button(pluginContext);
+        toggleButton.setText("Start");
+        toggleButton.setTextColor(Color.WHITE);
+        toggleButton.setBackgroundColor(0xFF1B5E20);
+        toggleButton.setOnClickListener(v -> onToggleClicked());
+        buttons.addView(toggleButton, new LinearLayout.LayoutParams(0,
                 dp(44), 1f));
 
         Button clearButton = new Button(pluginContext);
@@ -184,21 +198,30 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         panelView = scroll;
     }
 
-    private void onStartClicked() {
-        saveFromFields();
+    /** Single toggle: press to start, press again to stop. */
+    private void onToggleClicked() {
         if (manager == null) {
             return;
         }
-        manager.start();
-        toast("APRS-IS feed started");
+        if (manager.isRunning()) {
+            manager.stop();
+            toast("APRS-IS feed stopped");
+        } else {
+            saveFromFields();
+            manager.start();
+            toast("APRS-IS feed started");
+        }
+        syncToggleButton();
     }
 
-    private void onStopClicked() {
-        if (manager == null) {
+    /** Keeps the toggle button label/colour in sync with the feed state. */
+    private void syncToggleButton() {
+        if (toggleButton == null) {
             return;
         }
-        manager.stop();
-        toast("APRS-IS feed stopped");
+        boolean running = manager != null && manager.isRunning();
+        toggleButton.setText(running ? "Stop" : "Start");
+        toggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF1B5E20);
     }
 
     private void saveFromFields() {
@@ -242,6 +265,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (statusView != null && status != null) {
             statusView.setText(status);
         }
+        syncToggleButton();
+    }
+
+    /** LogListener — appends a raw server / client line to the LOG window. */
+    @Override
+    public void onLog(String message) {
+        if (logView == null || message == null) {
+            return;
+        }
+        logBuffer.add(message);
+        while (logBuffer.size() > MAX_LOG_LINES) {
+            logBuffer.remove(0);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = logBuffer.size() - 1; i >= 0; i--) {
+            sb.append(logBuffer.get(i)).append('\n');
+        }
+        logView.setText(sb.toString());
     }
 
     private TextView buildLabel(String text) {
@@ -287,6 +328,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         dropDownVisible = v;
         if (!v && manager != null) {
             manager.setStatusListener(null);
+            manager.setLogListener(null);
         }
     }
 
@@ -306,6 +348,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     public void disposeImpl() {
         if (manager != null) {
             manager.setStatusListener(null);
+            manager.setLogListener(null);
         }
         panelView = null;
         serverField = null;
@@ -314,7 +357,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         passcodeField = null;
         filterField = null;
         statusView = null;
-        startButton = null;
-        stopButton = null;
+        toggleButton = null;
+        logView = null;
+        logBuffer.clear();
     }
 }

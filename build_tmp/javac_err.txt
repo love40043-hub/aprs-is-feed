@@ -1,0 +1,9 @@
+﻿javac.exe : ע: C:\Users\love400\Doubao\chats\2026-10-28\new-chat-1\APRS-IS-Feed\app\src\main\java\com\atakmap\plugins\a
+prsfeed\AprsIsMapDisplay.javaʹ�û򸲸����ѹ�ʱ�� API��
+所在位置 行:1 字符: 679
++ ... TEXITCODE"; & javac -encoding UTF-8 -cp "$jar;$outStub" -d $outMain @ ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (ע: C:\Users\lov...����ѹ�ʱ�� API��:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ע: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
