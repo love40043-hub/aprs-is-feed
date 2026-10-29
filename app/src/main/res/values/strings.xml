@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">APRS-IS Feed</string>
+    <string name="plugin_name">APRS-IS Feed</string>
+    <string name="plugin_description">Receive-only APRS-IS position feed: read APRS position beacons from a user-configured APRS-IS server and display them on the map with standard APRS symbols.</string>
+</resources>

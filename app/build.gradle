@@ -1,0 +1,143 @@
+apply plugin: 'com.android.application'
+apply plugin: 'atak-takdev-plugin'
+
+/** Local SDK: app/libs/atak-civ/android_keystore. takrepo/CI: copied to app/build/android_keystore. */
+def resolveAtakSigningKeystore() {
+    def sdkKs = rootProject.file("app/libs/atak-civ/android_keystore")
+    def buildKs = file("${buildDir}/android_keystore")
+    return sdkKs.exists() ? sdkKs : buildKs
+}
+
+/**
+ * Use a non-empty label so archive/APK names are not "1.0.0--5.5.1".
+ * Override: -PpluginVcsId=ab12cd3
+ */
+def pluginVcsLabel = {
+    def s = getVersionName()
+    if (s == null || s.toString().trim().isEmpty()) {
+        if (project.hasProperty("pluginVcsId") && project.property("pluginVcsId")?.toString()?.trim()) {
+            return project.property("pluginVcsId").toString().trim()
+        }
+        return "tpc"
+    }
+    return s.toString()
+}
+
+android {
+    compileSdk 33
+    namespace 'com.atakmap.plugins.aprsfeed'
+
+    bundle {
+        storeArchive {
+            enable = false
+        }
+    }
+
+    // Local dev speed-up: only build civDebug.
+    // Run with: ./gradlew assembleCivDebug -PlocalDev=true
+    if (project.hasProperty("localDev")) {
+        androidComponents {
+            beforeVariants(selector().all()) { variantBuilder ->
+                def flavor = variantBuilder.productFlavors.find { it.first == "application" }?.second
+                if (!(flavor == "civ" && variantBuilder.buildType == "debug")) {
+                    variantBuilder.enable = false
+                }
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Signing uses the ATAK SDK demo keystore (well-known credentials — not secrets).
+    signingConfigs {
+        debug {
+            storeFile resolveAtakSigningKeystore()
+            storePassword "tnttnt"
+            keyAlias "wintec_mapping"
+            keyPassword "tnttnt"
+        }
+        release {
+            storeFile resolveAtakSigningKeystore()
+            storePassword "tnttnt"
+            keyAlias "wintec_mapping"
+            keyPassword "tnttnt"
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            matchingFallbacks = ['sdk']
+        }
+        release {
+            minifyEnabled true
+            proguardFile 'proguard-gradle.txt'
+            signingConfig signingConfigs.release
+            matchingFallbacks = ['odk']
+        }
+    }
+
+    flavorDimensions "application"
+
+    productFlavors {
+        civ {
+            getIsDefault().set(true)
+            dimension "application"
+            manifestPlaceholders = [atakApiVersion: "com.atakmap.app@" + ATAK_VERSION + ".CIV"]
+        }
+        mil {
+            dimension "application"
+            manifestPlaceholders = [atakApiVersion: "com.atakmap.app@" + ATAK_VERSION + ".MIL"]
+        }
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/INDEX.LIST']
+        }
+        jniLibs.useLegacyPackaging true
+    }
+
+    sourceSets {
+        main {
+            setProperty("archivesBaseName", "ATAK-Plugin-APRSFeed-" + PLUGIN_VERSION + "-" + pluginVcsLabel() + "-" + ATAK_VERSION)
+            def parts = PLUGIN_VERSION.tokenize('.')
+            def computedCode = (parts[0] as int) * 10000 + (parts[1] as int) * 100 + ((parts.size() > 2 ? parts[2] : "0") as int)
+            defaultConfig.versionCode = computedCode
+            defaultConfig.versionName = PLUGIN_VERSION + " (" + pluginVcsLabel() + ") - [" + ATAK_VERSION + "]"
+        }
+        debug.setRoot('build-types/debug')
+        release.setRoot('build-types/release')
+    }
+
+    defaultConfig {
+        minSdkVersion 21
+        targetSdkVersion 33
+        ndk {
+            ndkVersion "23.0.7599858"
+            abiFilters "armeabi-v7a", "arm64-v8a", "x86"
+        }
+    }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+    }
+}
+
+/* Local trees use compileOnly main.jar (the ATAK-CIV API). */
+def atakMainJar = file("${rootDir}/app/libs/atak-civ/main.jar")
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: '*.jar')
+    if (atakMainJar.exists()) {
+        compileOnly files(atakMainJar)
+    }
+}

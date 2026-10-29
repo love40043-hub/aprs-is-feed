@@ -1,0 +1,62 @@
+# 通过 GitHub Actions 云端编译 APRS-IS Feed 的 civDebug APK
+# 用法：把本仓库推到 GitHub（可私有）→ main.jar / android_keystore 已在
+#       app/libs/atak-civ/ 提交（见 .gitignore 与 README）→ Actions 页签 → 手动 Run → 下载产物
+name: Build civDebug APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # android-actions/setup-android@v3 breaks on current ubuntu runners
+      # (cmdline-tools 16.0 reports "Failed to find package 'tools'" and exits 1).
+      # The runner image ships a full Android SDK, so use it directly instead.
+      - name: Set up Android SDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          ls -d "${SDK_ROOT}"/cmdline-tools/*/ | head -n3
+
+      - name: Install missing SDK packages
+        run: |
+          SDK_ROOT="${SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            SDKMANAGER="$(ls -d "${SDK_ROOT}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1)"
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER}"
+          yes | "${SDKMANAGER}" "platforms;android-33" "build-tools;34.0.0"
+          yes | "${SDKMANAGER}" --licenses
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Build civDebug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleCivDebug -PlocalDev=true --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aprsfeed-civ-debug-apk
+          path: app/build/outputs/apk/civ/debug/*.apk

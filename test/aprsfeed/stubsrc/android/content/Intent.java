@@ -1,0 +1,18 @@
+package android.content;
+
+/** Stub for compile-check only. */
+public class Intent {
+    private final String action;
+
+    public Intent(String action) {
+        this.action = action;
+    }
+
+    public String getAction() {
+        return action;
+    }
+
+    public Intent putExtra(String name, String value) {
+        return this;
+    }
+}
