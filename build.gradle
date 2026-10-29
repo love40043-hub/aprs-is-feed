@@ -75,7 +75,10 @@ buildscript {
     }
 
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.8.2'
+        // AGP aligned with the official TAK plugintemplate (TAK-Product-Center/atak-civ,
+        // plugin-examples/plugintemplate uses AGP 8.13.0 + Gradle 8.14.3) so the TPP
+        // third-party pipeline can build this project unchanged.
+        classpath 'com.android.tools.build:gradle:8.13.0'
         if (takdevJarFile.exists()) {
             classpath files(takdevJarFile)
         } else if (isDevKitEnabled()) {
