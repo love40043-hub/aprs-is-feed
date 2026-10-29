@@ -93,9 +93,9 @@ public final class AprsIsManager {
             if (rangeKm > 0 && mapView != null) {
                 com.atakmap.coremap.maps.coords.GeoPointMetaData centre =
                         mapView.getCenterPoint();
-                if (centre != null && centre.getPoint() != null) {
-                    centerLat = centre.getPoint().getLatitude();
-                    centerLon = centre.getPoint().getLongitude();
+                if (centre != null && centre.get() != null) {
+                    centerLat = centre.get().getLatitude();
+                    centerLon = centre.get().getLongitude();
                 }
             }
             String serverFilter = AprsIsPrefs.buildServerFilter(
