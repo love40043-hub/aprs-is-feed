@@ -107,13 +107,13 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         // Server
         root.addView(buildLabel("Server (hostname or IP)"), matchWrap());
-        serverField = buildEditText("rotate.aprs2.net", InputType.TYPE_CLASS_TEXT
+        serverField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_URI);
         root.addView(serverField, matchWrap());
 
         // Port
         root.addView(buildLabel("Port"), matchWrap());
-        portField = buildEditText("14580", InputType.TYPE_CLASS_NUMBER);
+        portField = buildEditText("", InputType.TYPE_CLASS_NUMBER);
         root.addView(portField, matchWrap());
 
         // Login callsign
@@ -259,28 +259,18 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (ctx == null) {
             return;
         }
+        // Keep only server/port/range defaults visible; login/passcode/filter stay
+        // blank so the user fills them deliberately (empty login → N0CALL read-only).
         serverField.setText(AprsIsPrefs.getServer(ctx));
         portField.setText(String.valueOf(AprsIsPrefs.getPort(ctx)));
-        String login = AprsIsPrefs.getLoginCall(ctx);
-        // Only prefill login with the APRS callsign fallback when the user never set one.
-        String rawLogin = AprsIsPrefs.getPrefsRaw(ctx, AprsIsPrefs.PREF_APRSIS_LOGIN);
-        loginField.setText(rawLogin != null && !rawLogin.isEmpty()
-                ? rawLogin : login);
-        passcodeField.setText(AprsIsPrefs.getPasscode(ctx));
+        loginField.setText("");
+        passcodeField.setText("");
+        filterField.setText("");
         int rangeKm = AprsIsPrefs.getRangeKm(ctx);
         String rawRange = AprsIsPrefs.getPrefsRaw(ctx, AprsIsPrefs.PREF_APRSIS_RANGE_KM);
         rangeField.setText(rawRange != null && !rawRange.isEmpty()
                 ? rawRange : (rangeKm > 0 ? String.valueOf(rangeKm)
                 : AprsIsPrefs.DEFAULT_RANGE_KM));
-        java.util.List<String> calls = AprsIsPrefs.getFilterCalls(ctx);
-        StringBuilder sb = new StringBuilder();
-        for (String c : calls) {
-            if (sb.length() > 0) {
-                sb.append(", ");
-            }
-            sb.append(c);
-        }
-        filterField.setText(sb.toString());
     }
 
     @Override
