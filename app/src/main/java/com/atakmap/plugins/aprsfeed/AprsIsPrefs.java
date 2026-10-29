@@ -131,9 +131,9 @@ public final class AprsIsPrefs {
         return 0;
     }
 
-    /** Quick filter: hide stations whose path contains {@code APFM} (APFM02 etc.). */
+    /** Quick filter: hide stations whose path contains {@code APFM} (APFM02 etc.). Default ON. */
     public static boolean getHideApfm(Context context) {
-        return getPrefs(context).getBoolean(PREF_APRSIS_HIDE_APFM, false);
+        return getPrefs(context).getBoolean(PREF_APRSIS_HIDE_APFM, true);
     }
 
     public static void setHideApfm(Context context, boolean hide) {
