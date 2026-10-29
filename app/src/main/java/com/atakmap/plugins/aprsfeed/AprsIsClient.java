@@ -224,7 +224,11 @@ public final class AprsIsClient {
         if (pos == null) {
             return;
         }
-        String sourceCall = pos.callsign + (pos.ssid > 0 ? "-" + pos.ssid : "");
+        // Show the source call exactly as received — keep non-standard SSID
+        // suffixes (e.g. -A, -77) instead of recombining base + parsed int SSID.
+        String sourceCall = (pos.rawCall != null && !pos.rawCall.isEmpty())
+                ? pos.rawCall
+                : (pos.callsign + (pos.ssid > 0 ? "-" + pos.ssid : ""));
         if (!clientFilter.matches(sourceCall)) {
             return;
         }

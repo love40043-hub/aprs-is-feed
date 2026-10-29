@@ -69,7 +69,10 @@ public final class AprsIsLineParser {
                 return null;
             }
             payload = inner.payload;
-            src = inner.callsign + (inner.ssid > 0 ? "-" + inner.ssid : "");
+            // Keep the inner source verbatim (including any non-standard SSID).
+            src = (inner.rawFrom != null && !inner.rawFrom.isEmpty())
+                    ? inner.rawFrom
+                    : (inner.callsign + (inner.ssid > 0 ? "-" + inner.ssid : ""));
             dst = inner.toDest != null ? inner.toDest : dst;
         }
 
@@ -85,7 +88,14 @@ public final class AprsIsLineParser {
         }
 
         try {
-            return AprsParser.parsePosition(baseCall, ssid, payload, dst);
+            AprsParser.AprsPosition pos =
+                    AprsParser.parsePosition(baseCall, ssid, payload, dst);
+            if (pos != null) {
+                // Preserve the source call exactly as received; the map shows this
+                // verbatim so non-standard SSID suffixes are never dropped.
+                pos.rawCall = src;
+            }
+            return pos;
         } catch (Exception e) {
             Log.d(TAG, "parse failed: " + e.getMessage());
             return null;

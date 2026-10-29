@@ -41,6 +41,9 @@ public class AprsParser {
     public static class AprsPosition {
         public String callsign;
         public int ssid;
+        /** Full source call exactly as received (may carry a non-standard SSID like
+         *  {@code -A} or {@code -77}); falls back to callsign/ssid recombination. */
+        public String rawCall;
         public double latitude;
         public double longitude;
         public double altitude;    // meters, -1 if unknown
@@ -137,13 +140,17 @@ public class AprsParser {
     public static final class ThirdPartyInner {
         public final String callsign;
         public final int ssid;
+        /** Full source field as received (keeps non-standard SSID suffixes verbatim). */
+        public final String rawFrom;
         /** First hop in path (Mic-E encoded destination, {@code APRS}, etc.). */
         public final String toDest;
         public final String payload;
 
-        public ThirdPartyInner(String callsign, int ssid, String toDest, String payload) {
+        public ThirdPartyInner(String callsign, int ssid, String rawFrom,
+                               String toDest, String payload) {
             this.callsign = callsign;
             this.ssid = ssid;
+            this.rawFrom = rawFrom;
             this.toDest = toDest;
             this.payload = payload;
         }
@@ -247,7 +254,7 @@ public class AprsParser {
             toDest = toDest.substring(0, toDest.length() - 1);
         }
         toDest = toDest.toUpperCase(Locale.US);
-        return new ThirdPartyInner(baseCall, ssid, toDest, payload);
+        return new ThirdPartyInner(baseCall, ssid, fromField.trim(), toDest, payload);
     }
 
     private static AprsPosition parseAfterDataType(String callsign, int ssid,

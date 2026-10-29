@@ -69,6 +69,35 @@ public class AprsIsLineParserTest {
         if (p5 != null) {
             check("tp callsign", p5.callsign.equals("BG6ABC"), true);
             check("tp ssid", p5.ssid == 9, true);
+            check("tp rawCall", "BG6ABC-9".equals(p5.rawCall), true);
+        }
+
+        // Non-standard SSID suffixes must be shown verbatim on the map
+        AprsParser.AprsPosition p7 = parse("BG6ABC-A>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("alpha suffix parsed", p7 != null, true);
+        if (p7 != null) {
+            check("alpha rawCall kept", "BG6ABC-A".equals(p7.rawCall), true);
+        }
+        AprsParser.AprsPosition p8 = parse("BG6ABC-77>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("77 suffix parsed", p8 != null, true);
+        if (p8 != null) {
+            check("77 rawCall kept", "BG6ABC-77".equals(p8.rawCall), true);
+        }
+        AprsParser.AprsPosition p9 = parse("BG6ABC-16>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("16 suffix parsed", p9 != null, true);
+        if (p9 != null) {
+            check("16 rawCall kept", "BG6ABC-16".equals(p9.rawCall), true);
+        }
+        AprsParser.AprsPosition p10 = parse("BG6ABC-9>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("std 9 suffix parsed", p10 != null, true);
+        if (p10 != null) {
+            check("9 rawCall kept", "BG6ABC-9".equals(p10.rawCall), true);
+        }
+        // Third-party wrap with a non-standard inner suffix
+        AprsParser.AprsPosition p11 = parse("BG9ZZZ>APRS,TCPIP*:}BG6ABC-A>APRS,WIDE1-1:!3107.65N/12131.00E-");
+        check("tp alpha suffix parsed", p11 != null, true);
+        if (p11 != null) {
+            check("tp alpha rawCall kept", "BG6ABC-A".equals(p11.rawCall), true);
         }
 
         // Mic-E position with a valid Mic-E destination (pattern [0-9A-Z]{3}[0-9L-Z]{3})
