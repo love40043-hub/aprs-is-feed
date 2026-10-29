@@ -67,11 +67,11 @@
 ################################################################################
 ################################################################################
 
--repackageclasses atakplugin.UVPro
+-repackageclasses atakplugin.aprsfeed
 
 ################################################################################
-## Rules specific to UV-PRO plugin (com.uvpro.plugin)
+## Rules specific to APRS-IS Feed plugin (com.atakmap.plugins.aprsfeed)
 ################################################################################
 
--keep class com.uvpro.plugin.** { *; }
+-keep class com.atakmap.plugins.aprsfeed.** { *; }
 -dontwarn android.bluetooth.**

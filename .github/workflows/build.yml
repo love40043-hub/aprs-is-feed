@@ -1,7 +1,7 @@
-# 通过 GitHub Actions 云端编译 APRS-IS Feed 的 civDebug APK
+# 通过 GitHub Actions 云端编译 APRS-IS Feed 的 civRelease APK（TPP 流水线要求的 target）
 # 用法：把本仓库推到 GitHub（可私有）→ main.jar / android_keystore 已在
 #       app/libs/atak-civ/ 提交（见 .gitignore 与 README）→ Actions 页签 → 手动 Run → 下载产物
-name: Build civDebug APK
+name: Build civRelease APK
 
 on:
   workflow_dispatch:
@@ -50,13 +50,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Build civDebug APK
+      - name: Build civRelease APK (TPP target)
         run: |
           chmod +x gradlew
-          ./gradlew assembleCivDebug -PlocalDev=true --no-daemon
+          ./gradlew assembleCivRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aprsfeed-civ-debug-apk
-          path: app/build/outputs/apk/civ/debug/*.apk
+          name: aprsfeed-civ-release-apk
+          path: app/build/outputs/apk/civ/release/*.apk
