@@ -33,8 +33,8 @@ public final class AprsIsPrefs {
     public static final String DEFAULT_LOGIN = "";
     public static final String DEFAULT_PASSCODE = "";
     public static final String DEFAULT_FILTER_CALLS = "";
-    /** Default range filter radius in km (≈ nationwide); empty/0 disables the range filter. */
-    public static final String DEFAULT_RANGE_KM = "2000";
+    /** Default range filter radius in km (around the map centre); empty/0 disables. */
+    public static final String DEFAULT_RANGE_KM = "200";
     public static final String DEFAULT_STALE_MINUTES = "30";
 
     private AprsIsPrefs() {
