@@ -40,6 +40,8 @@ build_output.txt
 jar_list.txt
 uvpro-logcat*.txt
 aprs-log-*.txt
+# Local compile-check scratch (stub builds / javac output)
+build_tmp/
 # Local logs/diagnostics — keep README; ignore everything else in scratch/
 *.log
 logs/
