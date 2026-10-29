@@ -37,7 +37,7 @@ jobs:
             SDKMANAGER="$(ls -d "${SDK_ROOT}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1)"
           fi
           echo "Using sdkmanager: ${SDKMANAGER}"
-          yes | "${SDKMANAGER}" "platforms;android-33" "build-tools;34.0.0"
+          yes | "${SDKMANAGER}" "platforms;android-36" "build-tools;36.0.0"
           yes | "${SDKMANAGER}" --licenses
 
       - name: Cache Gradle

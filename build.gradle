@@ -8,7 +8,7 @@
 buildscript {
     ext.PLUGIN_VERSION = "1.0.0"
 
-    def takdevVersion = '2.+'
+    def takdevVersion = '3.+'
 
     def getValueFromPropertiesFile = { propFile, key ->
         if(!propFile.isFile() || !propFile.canRead())
@@ -42,7 +42,9 @@ buildscript {
     ext.takrepoUser = getProperty('takrepo.user', 'invalid')
     ext.takrepoPassword = getProperty('takrepo.password', 'invalid')
 
-    // atak-gradle-takdev is vendored at gradle/takdev/atak-gradle-takdev.jar; prefer it.
+    // atak-gradle-takdev is vendored at gradle/takdev/atak-gradle-takdev.jar; prefer it,
+    // then fall back to the TPP/CI SDK layout (same relative path as the official
+    // plugintemplate) so a pure-source submission still builds on the TPP machine.
     def resolveTakdevJar = {
         String override = getProperty('takdev.plugin', null)
         if (override != null) {
@@ -51,6 +53,8 @@ buildscript {
         }
         def vendored = file("${rootDir}/gradle/takdev/atak-gradle-takdev.jar")
         if (vendored.exists()) return vendored
+        def sdkRel = file("${rootDir}/../../atak-gradle-takdev.jar")
+        if (sdkRel.exists()) return sdkRel
         return file("${rootDir}/app/libs/atak-civ/atak-gradle-takdev.jar")
     }
     def takdevJarFile = resolveTakdevJar()
