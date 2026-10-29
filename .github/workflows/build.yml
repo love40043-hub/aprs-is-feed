@@ -1,7 +1,8 @@
-# 通过 GitHub Actions 云端编译 APRS-IS Feed 的 civRelease APK（TPP 流水线要求的 target）
+# 通过 GitHub Actions 云端编译 APRS-IS Feed 的 civDebug APK（冒烟验证；release/TPP target
+# 依赖 takrepo 注入 atak.proguard.mapping，只能在 TPP 官方流水线构建）
 # 用法：把本仓库推到 GitHub（可私有）→ main.jar / android_keystore 已在
 #       app/libs/atak-civ/ 提交（见 .gitignore 与 README）→ Actions 页签 → 手动 Run → 下载产物
-name: Build civRelease APK
+name: Build civDebug APK
 
 on:
   workflow_dispatch:
@@ -50,13 +51,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Build civRelease APK (TPP target)
+      # NOTE: assembleCivRelease cannot be verified here — the TPP target relies on
+      # atak.proguard.mapping which the atak-gradle-takdev plugin injects from the
+      # official takrepo maven (artifacts.tak.gov). GitHub Actions has no takrepo,
+      # so release builds fail locally; the TPP pipeline provides it. Build civDebug
+      # here to smoke-test the code and produce an installable APK.
+      - name: Build civDebug APK (smoke test)
         run: |
           chmod +x gradlew
-          ./gradlew assembleCivRelease --no-daemon
+          ./gradlew assembleCivDebug -PlocalDev=true --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aprsfeed-civ-release-apk
-          path: app/build/outputs/apk/civ/release/*.apk
+          name: aprsfeed-civ-debug-apk
+          path: app/build/outputs/apk/civ/debug/*.apk
