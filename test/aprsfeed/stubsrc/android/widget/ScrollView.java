@@ -9,6 +9,9 @@ public class ScrollView extends android.view.View {
     public void addView(android.view.View v, LayoutParams lp) {
     }
 
+    public void setFillViewport(boolean fill) {
+    }
+
     public static class LayoutParams {
         public static final int MATCH_PARENT = -1;
         public static final int WRAP_CONTENT = -2;

@@ -164,21 +164,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         statusView.setPadding(0, dp(2), 0, dp(10));
         root.addView(statusView, matchWrap());
 
-        // LOG window (raw server lines + connection events)
-        root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
-        ScrollView logScroll = new ScrollView(pluginContext);
-        logView = new TextView(pluginContext);
-        logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        logView.setTextColor(0xFF90A4AE);
-        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        logView.setPadding(dp(4), dp(2), dp(4), dp(2));
-        logScroll.addView(logView, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT));
-        logScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(160)));
-        root.addView(logScroll, matchWrap());
-
         // Buttons row: single Start/Stop toggle + Clear Map
         LinearLayout buttons = new LinearLayout(pluginContext);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
@@ -206,6 +191,23 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 dp(44), 1f));
 
         root.addView(buttons, matchWrap());
+
+        // LOG window (raw server lines + connection events), fixed height below buttons
+        root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
+        ScrollView logScroll = new ScrollView(pluginContext);
+        logScroll.setFillViewport(true);
+        logView = new TextView(pluginContext);
+        logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        logView.setTextColor(0xFF90A4AE);
+        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        logView.setPadding(dp(4), dp(2), dp(4), dp(2));
+        logScroll.addView(logView, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        // Fixed window height — content scrolls inside, panel size never changes.
+        logScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(160)));
+        root.addView(logScroll, matchWrap());
 
         scroll.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
