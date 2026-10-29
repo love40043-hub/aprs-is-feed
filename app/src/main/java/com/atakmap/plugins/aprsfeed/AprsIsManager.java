@@ -32,6 +32,11 @@ public final class AprsIsManager {
     private final AprsIsClient.Listener clientListener = new AprsIsClient.Listener() {
         @Override
         public void onPosition(AprsIsClient.AprsParserPosition pos) {
+            // Quick filter: skip stations whose path contains APFM (APFM02 etc.).
+            if (hideApfm && pos.path != null
+                    && pos.path.toUpperCase(java.util.Locale.US).contains("APFM")) {
+                return;
+            }
             if (display != null) {
                 display.onPosition(pos);
             }
@@ -54,6 +59,7 @@ public final class AprsIsManager {
         this.context = context;
         this.mapView = mapView;
         this.display = new AprsIsMapDisplay(mapView, context);
+        this.hideApfm = AprsIsPrefs.getHideApfm(context);
     }
 
     /** True when the manager is running (user pressed Start). */
@@ -157,6 +163,7 @@ public final class AprsIsManager {
     }
 
     private volatile StatusListener panelStatusListener;
+    private volatile boolean hideApfm;
 
     public interface StatusListener {
         void onStatus(String status);
@@ -168,6 +175,29 @@ public final class AprsIsManager {
         if (listener != null) {
             listener.onStatus(lastStatus);
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Quick filter: hide stations whose path contains APFM (APFM02 etc.)
+    // ---------------------------------------------------------------------
+
+    public boolean isHideApfm() {
+        return hideApfm;
+    }
+
+    /**
+     * Toggle the APFM path quick filter. When enabled, stations already on the map
+     * whose path contains {@code APFM} are removed immediately and future packets
+     * are dropped; disabling restores normal display.
+     */
+    public void setHideApfm(boolean hide) {
+        hideApfm = hide;
+        AprsIsPrefs.setHideApfm(context, hide);
+        if (hide && display != null) {
+            display.removePathContains("APFM");
+        }
+        appendLog(hide ? ">>> hide APFM path: ON" : ">>> hide APFM path: OFF");
+        Log.i(TAG, "hideApfm=" + hide);
     }
 
     // ---------------------------------------------------------------------

@@ -32,6 +32,7 @@ public final class AprsIsMapDisplay {
 
     public static final String MAP_GROUP_NAME = "UV-Pro APRS-IS";
     private static final String META_APRSIS = "uvpro_aprsis_station";
+    private static final String META_APRS_PATH = "aprsPath";
     private static final String UID_PREFIX = "APRSIS-";
     private static final long AGE_CHECK_INTERVAL_MS = 60000L;
     private static final int ICON_TARGET_PX = 36;
@@ -47,12 +48,15 @@ public final class AprsIsMapDisplay {
         final String displayCall;
         volatile long lastSeenMs;
         volatile String iconPath;
+        volatile String path;
 
-        StationState(String uid, String displayCall, long lastSeenMs, String iconPath) {
+        StationState(String uid, String displayCall, long lastSeenMs,
+                     String iconPath, String path) {
             this.uid = uid;
             this.displayCall = displayCall;
             this.lastSeenMs = lastSeenMs;
             this.iconPath = iconPath;
+            this.path = path != null ? path : "";
         }
     }
 
@@ -69,14 +73,16 @@ public final class AprsIsMapDisplay {
         final String uid = UID_PREFIX + pos.sourceCall;
         final String iconPath = AprsSymbolMapper.iconsetPath(pos.symbolTable, pos.symbolCode);
         stations.put(uid, new StationState(uid, pos.sourceCall,
-                System.currentTimeMillis(), iconPath));
+                System.currentTimeMillis(), iconPath, pos.path));
         final GeoPoint gp = new GeoPoint(pos.latitude, pos.longitude);
         final String comment = pos.comment != null ? pos.comment : "";
-        mapView.post(() -> upsertMarker(uid, pos.sourceCall, gp, iconPath, comment));
+        final String path = pos.path != null ? pos.path : "";
+        mapView.post(() -> upsertMarker(uid, pos.sourceCall, gp, iconPath,
+                comment, path));
     }
 
     private void upsertMarker(String uid, String displayCall, GeoPoint gp,
-                              String iconPath, String comment) {
+                              String iconPath, String comment, String path) {
         MapGroup g = ensureGroup();
         if (g == null) {
             return;
@@ -99,6 +105,7 @@ public final class AprsIsMapDisplay {
         if (comment != null && !comment.isEmpty()) {
             marker.setMetaString("remarks", comment);
         }
+        marker.setMetaString(META_APRS_PATH, path);
         applyIcon(marker, iconPath);
     }
 
@@ -154,6 +161,34 @@ public final class AprsIsMapDisplay {
             for (MapItem item : new java.util.ArrayList<>(g.getItems())) {
                 if (item.getMetaBoolean(META_APRSIS, false)) {
                     g.removeItem(item);
+                }
+            }
+        });
+    }
+
+    /**
+     * Remove stations whose stored APRS path contains {@code token}
+     * (case-insensitive) — used by the "hide APFM path" quick filter.
+     */
+    public void removePathContains(String token) {
+        if (mapView == null || token == null || token.isEmpty()) {
+            return;
+        }
+        final String needle = token.toUpperCase(java.util.Locale.US);
+        mapView.post(() -> {
+            MapGroup g = group;
+            if (g == null) {
+                return;
+            }
+            for (MapItem item : new java.util.ArrayList<>(g.getItems())) {
+                if (!item.getMetaBoolean(META_APRSIS, false)) {
+                    continue;
+                }
+                String path = item.getMetaString(META_APRS_PATH, "");
+                if (path.toUpperCase(java.util.Locale.US).contains(needle)) {
+                    g.removeItem(item);
+                    stations.remove(item.getUID());
+                    Log.d(TAG, "path filter removed: " + item.getTitle());
                 }
             }
         });

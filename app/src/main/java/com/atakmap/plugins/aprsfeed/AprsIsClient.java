@@ -50,15 +50,19 @@ public final class AprsIsClient {
         public final char symbolTable;
         public final char symbolCode;
         public final String comment;
+        /** APRS path segment from the raw TNC2 line (digipeaters, qAC, server hops). */
+        public final String path;
 
         public AprsParserPosition(String sourceCall, double latitude, double longitude,
-                                  char symbolTable, char symbolCode, String comment) {
+                                  char symbolTable, char symbolCode, String comment,
+                                  String path) {
             this.sourceCall = sourceCall;
             this.latitude = latitude;
             this.longitude = longitude;
             this.symbolTable = symbolTable;
             this.symbolCode = symbolCode;
             this.comment = comment;
+            this.path = path != null ? path : "";
         }
     }
 
@@ -230,8 +234,28 @@ public final class AprsIsClient {
         if (listener != null) {
             listener.onPosition(new AprsParserPosition(sourceCall,
                     pos.latitude, pos.longitude, pos.symbolTable, pos.symbol,
-                    pos.comment));
+                    pos.comment, extractPath(line)));
         }
+    }
+
+    /**
+     * Extracts the APRS path segment from a raw TNC2 line
+     * ({@code SRC>DST,path1,path2:data}) — returns everything after {@code DST,},
+     * e.g. {@code TCPIP*,qAC,T2NANJING} for
+     * {@code BG4UVY-9>APUVR,TCPIP*,qAC,T2HK:...}.
+     */
+    private static String extractPath(String line) {
+        if (line == null) {
+            return "";
+        }
+        int gt = line.indexOf('>');
+        int colon = line.indexOf(':');
+        if (gt < 0 || colon <= gt) {
+            return "";
+        }
+        String tail = line.substring(gt + 1, colon);
+        int comma = tail.indexOf(',');
+        return comma >= 0 ? tail.substring(comma + 1) : "";
     }
 
     /** Emits a line to the LOG listener (truncated so a busy feed cannot flood the UI). */

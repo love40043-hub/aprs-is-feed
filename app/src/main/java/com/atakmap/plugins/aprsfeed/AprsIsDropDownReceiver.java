@@ -8,6 +8,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -50,6 +51,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText passcodeField;
     private EditText filterField;
     private EditText rangeField;
+    private CheckBox hideApfmBox;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -74,6 +76,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         manager.setStatusListener(this);
         manager.setLogListener(this);
         syncToggleButton();
+        syncApfmBox();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
@@ -141,6 +144,19 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         filterHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         filterHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(filterHint, matchWrap());
+
+        // Quick filter: hide stations whose path contains APFM (APFM02 etc.)
+        hideApfmBox = new CheckBox(pluginContext);
+        hideApfmBox.setText("Block FMO");
+        hideApfmBox.setTextColor(0xFFCCCCCC);
+        hideApfmBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hideApfmBox.setPadding(0, dp(2), 0, dp(10));
+        hideApfmBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setHideApfm(checked);
+            }
+        });
+        root.addView(hideApfmBox, matchWrap());
 
         // Range filter (km, centred on the current map view)
         root.addView(buildLabel("Range (km, centred on map view)"), matchWrap());
@@ -244,6 +260,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         boolean running = manager != null && manager.isRunning();
         toggleButton.setText(running ? "Stop" : "Start");
         toggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF1B5E20);
+    }
+
+    /** Syncs the 屏蔽FMO checkbox with the manager state without re-triggering it. */
+    private void syncApfmBox() {
+        if (hideApfmBox == null) {
+            return;
+        }
+        boolean checked = manager != null && manager.isHideApfm();
+        if (hideApfmBox.isChecked() == checked) {
+            return;
+        }
+        hideApfmBox.setOnCheckedChangeListener(null);
+        hideApfmBox.setChecked(checked);
+        hideApfmBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setHideApfm(c);
+            }
+        });
     }
 
     private void saveFromFields() {
@@ -375,6 +409,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         passcodeField = null;
         filterField = null;
         rangeField = null;
+        hideApfmBox = null;
         statusView = null;
         toggleButton = null;
         logView = null;

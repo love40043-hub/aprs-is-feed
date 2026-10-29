@@ -24,6 +24,7 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_PASSCODE = "aprsfeed_passcode";
     public static final String PREF_APRSIS_FILTER_CALLS = "aprsfeed_filter_calls";
     public static final String PREF_APRSIS_RANGE_KM = "aprsfeed_range_km";
+    public static final String PREF_APRSIS_HIDE_APFM = "aprsfeed_hide_apfm";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
 
     public static final String KEY_CAT_APRSIS = "aprsfeed_cat_aprsis";
@@ -128,6 +129,15 @@ public final class AprsIsPrefs {
         } catch (NumberFormatException ignored) {
         }
         return 0;
+    }
+
+    /** Quick filter: hide stations whose path contains {@code APFM} (APFM02 etc.). */
+    public static boolean getHideApfm(Context context) {
+        return getPrefs(context).getBoolean(PREF_APRSIS_HIDE_APFM, false);
+    }
+
+    public static void setHideApfm(Context context, boolean hide) {
+        getPrefs(context).edit().putBoolean(PREF_APRSIS_HIDE_APFM, hide).apply();
     }
 
     // ---------------------------------------------------------------------
