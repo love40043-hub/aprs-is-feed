@@ -192,7 +192,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         root.addView(buttons, matchWrap());
 
-        // LOG window (raw server lines + connection events), fixed height below buttons
+        // LOG window (raw server lines + connection events), fixed square size below
+        // the buttons: height = panel width, content scrolls inside, never resizes.
         root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
         ScrollView logScroll = new ScrollView(pluginContext);
         logScroll.setFillViewport(true);
@@ -204,9 +205,13 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         logScroll.addView(logView, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
-        // Fixed window height — content scrolls inside, panel size never changes.
+        int panelWidth = getMapView() != null
+                ? getMapView().getWidth() / 2 : dp(160);
+        if (panelWidth <= 0) {
+            panelWidth = dp(160);
+        }
         logScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(160)));
+                LinearLayout.LayoutParams.MATCH_PARENT, panelWidth));
         root.addView(logScroll, matchWrap());
 
         scroll.addView(root, new ScrollView.LayoutParams(

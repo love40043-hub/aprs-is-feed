@@ -26,4 +26,8 @@ public class View {
 
     public void setLayoutParams(ViewGroup.LayoutParams lp) {
     }
+
+    public int getWidth() {
+        return 0;
+    }
 }
