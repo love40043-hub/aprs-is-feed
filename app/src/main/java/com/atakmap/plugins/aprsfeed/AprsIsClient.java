@@ -239,10 +239,14 @@ public final class AprsIsClient {
     }
 
     /**
-     * Extracts the APRS path segment from a raw TNC2 line
-     * ({@code SRC>DST,path1,path2:data}) — returns everything after {@code DST,},
-     * e.g. {@code TCPIP*,qAC,T2NANJING} for
-     * {@code BG4UVY-9>APUVR,TCPIP*,qAC,T2HK:...}.
+     * Extracts the full route segment from a raw TNC2 line
+     * ({@code SRC>DST,path1,path2:data}) — the part between {@code >} and {@code :},
+     * e.g. {@code APFM02,TCPIP*,qAC,T2NANJING} for
+     * {@code BD6KMQ-15>APFM02,TCPIP*,qAC,T2NANJING:...}.
+     *
+     * <p>The first element (DST) is kept on purpose: digipeaters like
+     * {@code APFM02} sit in the DST field, so path filters must match the whole
+     * route segment to catch them.</p>
      */
     private static String extractPath(String line) {
         if (line == null) {
@@ -253,9 +257,7 @@ public final class AprsIsClient {
         if (gt < 0 || colon <= gt) {
             return "";
         }
-        String tail = line.substring(gt + 1, colon);
-        int comma = tail.indexOf(',');
-        return comma >= 0 ? tail.substring(comma + 1) : "";
+        return line.substring(gt + 1, colon);
     }
 
     /** Emits a line to the LOG listener (truncated so a busy feed cannot flood the UI). */

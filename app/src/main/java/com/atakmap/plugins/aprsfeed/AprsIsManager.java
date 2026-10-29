@@ -32,7 +32,8 @@ public final class AprsIsManager {
     private final AprsIsClient.Listener clientListener = new AprsIsClient.Listener() {
         @Override
         public void onPosition(AprsIsClient.AprsParserPosition pos) {
-            // Quick filter: skip stations whose path contains APFM (APFM02 etc.).
+            // Quick filter: skip stations whose route segment (DST + path, e.g.
+            // "APFM02,TCPIP*,qAC,T2NANJING") contains APFM — matches APFM02 etc.
             if (hideApfm && pos.path != null
                     && pos.path.toUpperCase(java.util.Locale.US).contains("APFM")) {
                 return;
