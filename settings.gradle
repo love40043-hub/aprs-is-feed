@@ -1,1 +1,6 @@
+// Explicit stable project name — never rely on the unpack directory name:
+// TPP unpacks the upload into a folder derived from the zip file name, which
+// contains spaces and would produce a broken archivesBaseName / APK name.
+rootProject.name = 'APRS-IS-Feed'
+
 include ':app'
