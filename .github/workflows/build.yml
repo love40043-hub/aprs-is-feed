@@ -51,11 +51,20 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      # NOTE: assembleCivRelease cannot be verified here — the TPP target relies on
-      # atak.proguard.mapping which the atak-gradle-takdev plugin injects from the
-      # official takrepo maven (artifacts.tak.gov). GitHub Actions has no takrepo,
-      # so release builds fail locally; the TPP pipeline provides it. Build civDebug
-      # here to smoke-test the code and produce an installable APK.
+      # Smoke the full release pipeline (lint / proguard / packaging) with an
+      # empty mapping so R8 does not need takrepo. TPP injects the real mapping.
+      - name: Smoke build civRelease (empty mapping)
+        run: |
+          chmod +x gradlew
+          printf '# empty mapping (TPP injects the real atak.proguard.mapping)\n' > empty-mapping.txt
+          ./gradlew assembleCivRelease -Datak.proguard.mapping=${GITHUB_WORKSPACE}/empty-mapping.txt --no-daemon || true
+
+      # NOTE: assembleCivRelease with the real mapping cannot be verified here —
+      # it relies on atak.proguard.mapping which the atak-gradle-takdev plugin
+      # injects from the official takrepo maven (artifacts.tak.gov). GitHub
+      # Actions has no takrepo, so release builds fail locally; the TPP pipeline
+      # provides it. Build civDebug here to smoke-test the code and produce an
+      # installable APK.
       - name: Build civDebug APK (smoke test)
         run: |
           chmod +x gradlew

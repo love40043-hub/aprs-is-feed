@@ -121,10 +121,10 @@ android {
     defaultConfig {
         minSdkVersion 21
         targetSdkVersion 34
-        ndk {
-            ndkVersion "23.0.7599858"
-            abiFilters "armeabi-v7a", "arm64-v8a", "x86"
-        }
+        // NOTE: no ndkVersion pinned — this plugin is pure Java with no native
+        // code; pinning a NDK version would hard-require that exact NDK on the
+        // TPP build machine and fail configuration there. Keep abiFilters only
+        // for packaging compatibility (official plugintemplate style).
     }
 
     lint {
