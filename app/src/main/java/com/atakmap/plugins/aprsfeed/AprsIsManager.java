@@ -33,9 +33,10 @@ public final class AprsIsManager {
         @Override
         public void onPosition(AprsIsClient.AprsParserPosition pos) {
             // Quick filter: skip stations whose route segment (DST + path, e.g.
-            // "APFM02,TCPIP*,qAC,T2NANJING") contains APFM — matches APFM02 etc.
+            // "APFMO,TCPIP*,qAC,T2NANJING") contains the exact token "APFMO"
+            // (case-insensitive, all five letters must match).
             if (hideApfm && pos.path != null
-                    && pos.path.toUpperCase(java.util.Locale.US).contains("APFM")) {
+                    && pos.path.toUpperCase(java.util.Locale.US).contains("APFMO")) {
                 return;
             }
             if (display != null) {
@@ -187,17 +188,18 @@ public final class AprsIsManager {
     }
 
     /**
-     * Toggle the APFM path quick filter. When enabled, stations already on the map
-     * whose path contains {@code APFM} are removed immediately and future packets
-     * are dropped; disabling restores normal display.
+     * Toggle the APFMO route quick filter. When enabled, stations already on the map
+     * whose route segment contains the exact token {@code APFMO} (case-insensitive)
+     * are removed immediately and future packets are dropped; disabling restores
+     * normal display.
      */
     public void setHideApfm(boolean hide) {
         hideApfm = hide;
         AprsIsPrefs.setHideApfm(context, hide);
         if (hide && display != null) {
-            display.removePathContains("APFM");
+            display.removePathContains("APFMO");
         }
-        appendLog(hide ? ">>> hide APFM path: ON" : ">>> hide APFM path: OFF");
+        appendLog(hide ? ">>> block APFMO: ON" : ">>> block APFMO: OFF");
         Log.i(TAG, "hideApfm=" + hide);
     }
 
