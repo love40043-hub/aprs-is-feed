@@ -88,6 +88,33 @@ public class AprsIsLineParserTest {
         if (p9 != null) {
             check("16 rawCall kept", "BG6ABC-16".equals(p9.rawCall), true);
         }
+        // Digit+letter suffix (e.g. -1A, -12B) must also stay verbatim
+        AprsParser.AprsPosition p12 = parse("BG6ABC-1A>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("1A suffix parsed", p12 != null, true);
+        if (p12 != null) {
+            check("1A rawCall kept", "BG6ABC-1A".equals(p12.rawCall), true);
+        }
+        AprsParser.AprsPosition p13 = parse("BG6ABC-12B>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("12B suffix parsed", p13 != null, true);
+        if (p13 != null) {
+            check("12B rawCall kept", "BG6ABC-12B".equals(p13.rawCall), true);
+        }
+        AprsParser.AprsPosition p14 = parse("BG6ABC-9X>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("9X suffix parsed", p14 != null, true);
+        if (p14 != null) {
+            check("9X rawCall kept", "BG6ABC-9X".equals(p14.rawCall), true);
+        }
+        // Letter+digit suffix (e.g. -A1, -B2) must also stay verbatim
+        AprsParser.AprsPosition p15 = parse("BG6ABC-A1>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("A1 suffix parsed", p15 != null, true);
+        if (p15 != null) {
+            check("A1 rawCall kept", "BG6ABC-A1".equals(p15.rawCall), true);
+        }
+        AprsParser.AprsPosition p16 = parse("BG6ABC-B2>APRS,TCPIP*:!3107.65N/12131.00E-");
+        check("B2 suffix parsed", p16 != null, true);
+        if (p16 != null) {
+            check("B2 rawCall kept", "BG6ABC-B2".equals(p16.rawCall), true);
+        }
         AprsParser.AprsPosition p10 = parse("BG6ABC-9>APRS,TCPIP*:!3107.65N/12131.00E-");
         check("std 9 suffix parsed", p10 != null, true);
         if (p10 != null) {
