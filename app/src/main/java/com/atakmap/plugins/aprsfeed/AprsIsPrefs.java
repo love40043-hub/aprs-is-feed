@@ -23,6 +23,7 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_LOGIN = "aprsfeed_login";
     public static final String PREF_APRSIS_PASSCODE = "aprsfeed_passcode";
     public static final String PREF_APRSIS_FILTER_CALLS = "aprsfeed_filter_calls";
+    public static final String PREF_APRSIS_RANGE_KM = "aprsfeed_range_km";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
 
     public static final String KEY_CAT_APRSIS = "aprsfeed_cat_aprsis";
@@ -32,6 +33,8 @@ public final class AprsIsPrefs {
     public static final String DEFAULT_LOGIN = "";
     public static final String DEFAULT_PASSCODE = "";
     public static final String DEFAULT_FILTER_CALLS = "";
+    /** Default range filter radius in km (≈ nationwide); empty/0 disables the range filter. */
+    public static final String DEFAULT_RANGE_KM = "2000";
     public static final String DEFAULT_STALE_MINUTES = "30";
 
     private AprsIsPrefs() {
@@ -108,6 +111,25 @@ public final class AprsIsPrefs {
         return Integer.parseInt(DEFAULT_STALE_MINUTES);
     }
 
+    /**
+     * Range filter radius in km around the map centre. Returns {@code 0} when the
+     * field is empty / invalid — no range filter is installed then.
+     */
+    public static int getRangeKm(Context context) {
+        String s = getPrefs(context).getString(PREF_APRSIS_RANGE_KM, "");
+        if (s == null || s.trim().isEmpty()) {
+            return 0;
+        }
+        try {
+            int km = Integer.parseInt(s.trim());
+            if (km > 0 && km <= 20000) {
+                return km;
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        return 0;
+    }
+
     // ---------------------------------------------------------------------
     // Setters — used by the APRS-IS panel to persist user input before start.
     // ---------------------------------------------------------------------
@@ -146,6 +168,11 @@ public final class AprsIsPrefs {
                 String.valueOf(minutes)).apply();
     }
 
+    public static void setRangeKm(Context context, String km) {
+        getPrefs(context).edit().putString(PREF_APRSIS_RANGE_KM,
+                km != null ? km.trim() : "").apply();
+    }
+
     /**
      * Normalize a callsign to its base (strip {@code -SSID}) for prefix matching.
      * {@code BG6ABC-9} → {@code BG6ABC}.
@@ -162,23 +189,45 @@ public final class AprsIsPrefs {
         return s.replaceAll("[^A-Z0-9]", "");
     }
 
-    /** Build the APRS-IS server-side beacon filter for the configured calls. */
-    public static String buildServerFilter(List<String> calls) {
-        if (calls == null || calls.isEmpty()) {
-            return "";
-        }
+    /**
+     * Build the APRS-IS server-side filter for the configured calls and range.
+     *
+     * <p>Callsigns become {@code b/CALL*} beacon filters (trailing {@code *} matches
+     * every SSID suffix of the base call). A positive {@code rangeKm} with a valid
+     * centre adds a {@code r/<lat>/<lon>/<range>} range filter around the map centre.
+     * Returns an empty string when nothing is configured — the client then sends no
+     * {@code # filter} line, which most servers treat as "push nothing".</p>
+     */
+    public static String buildServerFilter(List<String> calls, int rangeKm,
+                                           double centerLat, double centerLon) {
         StringBuilder sb = new StringBuilder();
-        for (String call : calls) {
-            if (call.isEmpty()) {
-                continue;
+        if (calls != null) {
+            for (String call : calls) {
+                if (call.isEmpty()) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append("b/").append(call).append('*');
             }
+        }
+        if (rangeKm > 0 && !Double.isNaN(centerLat) && !Double.isNaN(centerLon)
+                && centerLat >= -90 && centerLat <= 90
+                && centerLon >= -180 && centerLon <= 180) {
             if (sb.length() > 0) {
                 sb.append(' ');
             }
-            // b/ = beacon filter; trailing '*' matches every SSID suffix of the base call.
-            sb.append("b/").append(call).append('*');
+            // aprsc range filter: r/<lat>/<lon>/<range in km>
+            sb.append("r/").append(centerLat).append('/').append(centerLon)
+                    .append('/').append(rangeKm);
         }
         return sb.toString();
+    }
+
+    /** Backwards-compatible callsign-only builder (used by unit tests / callers). */
+    public static String buildServerFilter(List<String> calls) {
+        return buildServerFilter(calls, 0, 0, 0);
     }
 
     private static SharedPreferences getPrefs(Context context) {

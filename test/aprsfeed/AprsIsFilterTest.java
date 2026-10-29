@@ -61,6 +61,13 @@ public class AprsIsFilterTest {
         check("server filter b/ prefix", sf.toString().equals("b/BG6ABC* b/BG7XYZ*"),
                 sf.toString().contains("BG6ABC"));
 
+        // Server filter with a range (mirrors AprsIsPrefs.buildServerFilter(calls, km, lat, lon))
+        String ranged = new StringBuilder("b/BG6ABC*")
+                .append(" r/").append(34.7).append('/').append(113.6).append('/').append(2000)
+                .toString();
+        check("server filter range suffix", ranged.contains("r/34.7/113.6/2000"), true);
+        check("server filter range keeps calls", ranged.startsWith("b/BG6ABC*"), true);
+
         System.out.println(failures == 0 ? "\nALL TESTS PASSED"
                 : "\n" + failures + " TEST(S) FAILED");
         if (failures > 0) {

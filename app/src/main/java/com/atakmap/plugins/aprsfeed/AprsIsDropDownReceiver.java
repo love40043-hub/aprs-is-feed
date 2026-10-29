@@ -49,6 +49,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText loginField;
     private EditText passcodeField;
     private EditText filterField;
+    private EditText rangeField;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -140,6 +141,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         filterHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         filterHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(filterHint, matchWrap());
+
+        // Range filter (km, centred on the current map view)
+        root.addView(buildLabel("Range (km, centred on map view)"), matchWrap());
+        rangeField = buildEditText(AprsIsPrefs.DEFAULT_RANGE_KM,
+                InputType.TYPE_CLASS_NUMBER);
+        root.addView(rangeField, matchWrap());
+
+        TextView rangeHint = new TextView(pluginContext);
+        rangeHint.setText("empty/0 = no range filter · e.g. 2000 ≈ nationwide · "
+                + "server pushes stations within this radius of the map centre");
+        rangeHint.setTextColor(0xFF78909C);
+        rangeHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        rangeHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(rangeHint, matchWrap());
 
         // Status
         root.addView(buildLabel("Status"), matchWrap());
@@ -234,6 +249,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         AprsIsPrefs.setLoginCall(ctx, loginField.getText().toString());
         AprsIsPrefs.setPasscode(ctx, passcodeField.getText().toString());
         AprsIsPrefs.setFilterCalls(ctx, filterField.getText().toString());
+        AprsIsPrefs.setRangeKm(ctx, rangeField.getText().toString());
     }
 
     private void loadFromPrefs() {
@@ -249,6 +265,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         loginField.setText(rawLogin != null && !rawLogin.isEmpty()
                 ? rawLogin : login);
         passcodeField.setText(AprsIsPrefs.getPasscode(ctx));
+        int rangeKm = AprsIsPrefs.getRangeKm(ctx);
+        String rawRange = AprsIsPrefs.getPrefsRaw(ctx, AprsIsPrefs.PREF_APRSIS_RANGE_KM);
+        rangeField.setText(rawRange != null && !rawRange.isEmpty()
+                ? rawRange : (rangeKm > 0 ? String.valueOf(rangeKm)
+                : AprsIsPrefs.DEFAULT_RANGE_KM));
         java.util.List<String> calls = AprsIsPrefs.getFilterCalls(ctx);
         StringBuilder sb = new StringBuilder();
         for (String c : calls) {
@@ -356,6 +377,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         loginField = null;
         passcodeField = null;
         filterField = null;
+        rangeField = null;
         statusView = null;
         toggleButton = null;
         logView = null;

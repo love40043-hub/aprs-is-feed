@@ -87,14 +87,27 @@ public final class AprsIsManager {
             String passcode = AprsIsPrefs.getPasscode(context);
             List<String> calls = AprsIsPrefs.getFilterCalls(context);
             AprsIsFilter filter = new AprsIsFilter(calls);
-            String serverFilter = AprsIsPrefs.buildServerFilter(calls);
+            int rangeKm = AprsIsPrefs.getRangeKm(context);
+            double centerLat = 0;
+            double centerLon = 0;
+            if (rangeKm > 0 && mapView != null) {
+                com.atakmap.coremap.maps.coords.GeoPointMetaData centre =
+                        mapView.getCenterPoint();
+                if (centre != null && centre.getPoint() != null) {
+                    centerLat = centre.getPoint().getLatitude();
+                    centerLon = centre.getPoint().getLongitude();
+                }
+            }
+            String serverFilter = AprsIsPrefs.buildServerFilter(
+                    calls, rangeKm, centerLat, centerLon);
 
             client.configure(server, port, login, passcode, serverFilter, filter);
             display.startSweeper();
             client.start();
             running = true;
             lastStatus = "starting · " + server + ":" + port
-                    + " · filter: " + filter.describe();
+                    + " · filter: " + filter.describe()
+                    + (rangeKm > 0 ? " · range " + rangeKm + "km" : "");
             Log.i(TAG, "started: " + server + ":" + port
                     + " login=" + login + " filter=" + serverFilter);
             appendLog(">>> start " + server + ":" + port + " login=" + login
