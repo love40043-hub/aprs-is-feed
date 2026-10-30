@@ -599,8 +599,14 @@ public final class AprsIsManager {
 
     private volatile LogListener panelLogListener;
 
+    /** Process-wide LOG ring kept regardless of whether the panel is open, so
+     *  lines emitted while the panel is closed are not lost and the panel can
+     *  refill its window from here on open. */
+    private final java.util.ArrayList<String> logRing = new java.util.ArrayList<>();
+    private static final int LOG_RING_MAX = 150;
+
     public interface LogListener {
-        void onLog(String message);
+        void onLog(String line);
     }
 
     /** The drop-down panel subscribes here to render the LOG window. */
@@ -608,16 +614,41 @@ public final class AprsIsManager {
         this.panelLogListener = listener;
     }
 
-    /** Marshals a log line to the panel on the UI thread. */
+    /** Marshals a log line to the panel on the UI thread. The line is also kept
+     *  in the ring buffer and written to logcat, so nothing is ever lost. */
     private void appendLog(String message) {
         if (message == null) {
             return;
         }
+        String ts = new java.text.SimpleDateFormat("HH:mm:ss",
+                java.util.Locale.US).format(new java.util.Date());
+        String line = ts + " " + message;
+        synchronized (logRing) {
+            logRing.add(line);
+            while (logRing.size() > LOG_RING_MAX) {
+                logRing.remove(0);
+            }
+        }
+        Log.i(TAG, "LOG: " + line);
         ui.post(() -> {
             if (panelLogListener != null) {
-                panelLogListener.onLog(message);
+                panelLogListener.onLog(line);
             }
         });
+    }
+
+    /** Snapshot of the recent LOG lines, for the panel to refill on open. */
+    public java.util.List<String> logSnapshot() {
+        synchronized (logRing) {
+            return new java.util.ArrayList<>(logRing);
+        }
+    }
+
+    /** Clears the shared LOG ring (panel 清空LOG action). */
+    public void clearLog() {
+        synchronized (logRing) {
+            logRing.clear();
+        }
     }
 
     /** Public entry for non-client code (e.g. the panel) to append a LOG line. */

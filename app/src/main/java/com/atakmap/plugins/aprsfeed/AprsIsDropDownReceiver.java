@@ -118,8 +118,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncReceiveBox();
         syncBtToggleButton();
         // Restore any buffered LOG lines into the (rebuilt) window — without
-        // this the LOG area stays blank until the next live event.
-        renderLog();
+        // this the LOG area stays blank until the next live event. If the ring
+        // is empty a self-check line proves the window is live.
+        restoreLogFromManager();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
@@ -818,24 +819,49 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncToggleButton();
     }
 
-    /** LogListener — appends a raw server / client line to the LOG window. */
+    /**
+     * LogListener — appends a raw server / client line to the LOG window.
+     * The line already carries its HH:mm:ss timestamp (added by the manager),
+     * so it is appended verbatim.
+     */
     @Override
-    public void onLog(String message) {
-        if (message == null) {
+    public void onLog(String line) {
+        if (line == null) {
             return;
         }
-        // Timestamp (to the second) on every line; newest at the bottom.
-        String ts = new java.text.SimpleDateFormat("HH:mm:ss",
-                java.util.Locale.US).format(new java.util.Date());
-        logBuffer.add(ts + " " + message);
+        logBuffer.add(line);
         while (logBuffer.size() > MAX_LOG_LINES) {
             logBuffer.remove(0);
         }
         // Render only when the window exists; while the panel is closed the
-        // line is still buffered so it shows up when the panel reopens.
+        // line is still kept in the manager's ring so it shows up on reopen.
         if (logView != null) {
             renderLog();
         }
+    }
+
+    /**
+     * Refills the local LOG buffer from the manager's ring on panel open, so
+     * events that happened while the panel was closed are not lost. When the
+     * ring is empty a self-check line is written to prove the window works.
+     */
+    private void restoreLogFromManager() {
+        if (manager != null) {
+            java.util.List<String> snap = manager.logSnapshot();
+            if (!snap.isEmpty()) {
+                logBuffer.clear();
+                logBuffer.addAll(snap);
+                while (logBuffer.size() > MAX_LOG_LINES) {
+                    logBuffer.remove(0);
+                }
+            }
+        }
+        if (logBuffer.isEmpty()) {
+            String ts = new java.text.SimpleDateFormat("HH:mm:ss",
+                    java.util.Locale.US).format(new java.util.Date());
+            logBuffer.add(ts + " [LOG] 窗口就绪 — 连接服务器或连接电台后日志将显示在此");
+        }
+        renderLog();
     }
 
     /**
