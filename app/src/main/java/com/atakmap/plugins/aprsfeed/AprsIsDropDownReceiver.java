@@ -77,6 +77,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     /** Fixed-size LOG window (internal vertical scroll). */
     private ScrollView logScroll;
     private final java.util.ArrayList<String> logBuffer = new java.util.ArrayList<>();
+    private final MapView mapView;
     private View panelView;
     private boolean dropDownVisible;
 
@@ -85,6 +86,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         super(mapView);
         this.pluginContext = pluginContext;
         this.manager = manager;
+        this.mapView = mapView;
+        // Settings live under ATAK's own data dir (MapView context), so they
+        // survive re-installing/updating the plugin APK.
+        if (mapView != null) {
+            AprsIsPrefs.init(mapView.getContext());
+        }
     }
 
     @Override
@@ -109,6 +116,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncVoiceBox();
         syncReceiveBox();
         syncBtToggleButton();
+        // Restore any buffered LOG lines into the (rebuilt) window — without
+        // this the LOG area stays blank until the next live event.
+        renderLog();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
@@ -321,15 +331,15 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         // Title
         TextView title = new TextView(pluginContext);
-        title.setText("APRS-IS Feed");
+        title.setText("APRS 电台网关");
         title.setTextColor(0xFF00BCD4);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         body.addView(title, matchWrap());
 
         TextView subtitle = new TextView(pluginContext);
-        subtitle.setText("Receive-only: read APRS position beacons from an APRS-IS "
-                + "server and display them on the map with standard APRS symbols.");
+        subtitle.setText("APRS-IS 网络收发 · 蓝牙电台 KISS TNC · "
+                + "语音双向与 PTT 远程发射 · RF→IS 网关");
         subtitle.setTextColor(LABEL_COLOR);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         subtitle.setPadding(0, dp(2), 0, dp(10));
@@ -820,18 +830,26 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         while (logBuffer.size() > MAX_LOG_LINES) {
             logBuffer.remove(0);
         }
+        renderLog();
+    }
+
+    /**
+     * Renders the buffered LOG into the fixed window and auto-scrolls to the
+     * bottom (newest line). fullScroll(FOCUS_DOWN) targets the real max scroll;
+     * a synchronous call covers the already-laid-out case and the posted one
+     * covers the layout-updates-next-frame case (the old scrollTo used a stale
+     * content height, which is why the window stopped scrolling after a while).
+     */
+    private void renderLog() {
+        if (logView == null) {
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         for (String line : logBuffer) {
             sb.append(line).append('\n');
         }
         logView.setText(sb.toString());
-        // Auto-scroll the fixed LOG window to the bottom (newest line).
-        // fullScroll(FOCUS_DOWN) targets the real max scroll of the content;
-        // a synchronous call covers the case where layout already ran, and the
-        // posted follow-up covers the case where the TextView's height only
-        // updates on the NEXT layout pass (which is why the window used to
-        // stop scrolling after the log grew taller than the viewport).
-        if (logScroll != null && logView != null) {
+        if (logScroll != null) {
             logScroll.fullScroll(View.FOCUS_DOWN);
             logView.post(() -> {
                 if (logScroll != null && logView != null) {

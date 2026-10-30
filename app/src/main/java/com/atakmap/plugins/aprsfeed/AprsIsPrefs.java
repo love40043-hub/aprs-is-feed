@@ -44,6 +44,35 @@ public final class AprsIsPrefs {
     /** Private fallback file (in addition to the default SharedPreferences). */
     private static final String PRIVATE_PREFS = "aprsfeed_prefs";
 
+    /**
+     * ATAK's own Context (from the MapView). Settings are stored under the ATAK
+     * package's data directory, so they survive plugin re-installs (uninstall of
+     * the plugin APK wipes the plugin's own data dir — that is why storing on the
+     * plugin context alone lost the settings even though the JVM round-trip was
+     * correct). Falls back to the caller's application context when not set.
+     */
+    private static volatile Context atakContext;
+
+    /** Bind the storage context to ATAK's MapView context (call once per open). */
+    public static void init(Context atak) {
+        if (atak != null) {
+            atakContext = atak.getApplicationContext() != null
+                    ? atak.getApplicationContext() : atak;
+        }
+    }
+
+    /** Resolve the storage context: ATAK main context preferred, else app context. */
+    private static Context ctxOf(Context context) {
+        if (atakContext != null) {
+            return atakContext;
+        }
+        if (context == null) {
+            return null;
+        }
+        Context app = context.getApplicationContext();
+        return app != null ? app : context;
+    }
+
     public static final String DEFAULT_SERVER = "china.aprs2.net";
     public static final String DEFAULT_PORT = "14580";
     public static final String DEFAULT_LOGIN = "";
@@ -58,16 +87,20 @@ public final class AprsIsPrefs {
 
     /** Primary store: ATAK default prefs (exactly like TAK-UV-CORE). */
     private static SharedPreferences def(Context context) {
-        return PreferenceManager.getDefaultSharedPreferences(context);
+        Context c = ctxOf(context);
+        if (c == null) {
+            return null;
+        }
+        return PreferenceManager.getDefaultSharedPreferences(c);
     }
 
-    /** Fallback store: dedicated private prefs file. */
+    /** Fallback store: dedicated private prefs file (under the same ATAK data dir). */
     private static SharedPreferences priv(Context context) {
-        Context app = context.getApplicationContext();
-        if (app == null) {
-            app = context;
+        Context c = ctxOf(context);
+        if (c == null) {
+            return null;
         }
-        return app.getSharedPreferences(PRIVATE_PREFS, 0); // MODE_PRIVATE
+        return c.getSharedPreferences(PRIVATE_PREFS, 0); // MODE_PRIVATE
     }
 
     /** Read: default prefs first, private file as fallback. */
@@ -213,10 +246,11 @@ public final class AprsIsPrefs {
     /**
      * Master receive switch: when OFF, the client connects to the server but
      * ignores all data lines pushed by it (no map markers, no data LOG).
-     * Default ON — matches the historical receive-only behaviour.
+     * Default OFF — the panel's 读取服务器数据 checkbox starts unchecked, so a
+     * fresh install does not consume server data until the user opts in.
      */
     public static boolean getReceiveEnabled(Context context) {
-        return Boolean.parseBoolean(get(context, PREF_APRSIS_RECEIVE, "true"));
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_RECEIVE, "false"));
     }
 
     public static void setReceiveEnabled(Context context, boolean on) {

@@ -80,6 +80,12 @@ public final class AprsIsClient {
     private Thread thread;
     private volatile boolean connected;
     private volatile OutputStream out;
+    /** Live socket of the current session — held so {@link #stop()} can close it
+     * immediately (a reader thread blocked in read() does NOT react to
+     * interrupt(); only closing the socket unblocks it). Without this, pressing
+     * Stop left the old connection half-open and the next Start often could not
+     * re-connect. */
+    private volatile Socket socket;
 
     public AprsIsClient(Listener listener) {
         this.listener = listener;
@@ -124,10 +130,20 @@ public final class AprsIsClient {
         thread.start();
     }
 
-    /** Stop and disconnect. Idempotent. */
+    /** Stop and disconnect. Idempotent. Closes the live socket so a thread
+     * blocked in read() unblocks immediately — the radio-style "disconnect now"
+     * behaviour and the reason the next Start can reconnect right away. */
     public synchronized void stop() {
         stopRequested.set(true);
         running.set(false);
+        Socket s = socket;
+        socket = null;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
         if (thread != null) {
             thread.interrupt();
             thread = null;
@@ -163,12 +179,12 @@ public final class AprsIsClient {
 
     /** One connect → login → filter → read session. Returns false when it failed/ended. */
     private boolean connectOnce() throws IOException {
-        Socket socket = null;
         try {
-            socket = openSocket();
-            out = socket.getOutputStream();
+            Socket s = openSocket();
+            socket = s;
+            out = s.getOutputStream();
             BufferedReader in = new BufferedReader(new InputStreamReader(
-                    socket.getInputStream(), StandardCharsets.ISO_8859_1));
+                    s.getInputStream(), StandardCharsets.ISO_8859_1));
             connected = true;
             if (listener != null) {
                 listener.onStateChanged(true, server + ":" + port);
@@ -220,9 +236,11 @@ public final class AprsIsClient {
         } finally {
             connected = false;
             out = null;
+            Socket s = socket;
+            socket = null;
             try {
-                if (socket != null) {
-                    socket.close();
+                if (s != null) {
+                    s.close();
                 }
             } catch (IOException ignored) {
             }
