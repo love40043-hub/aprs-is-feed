@@ -346,28 +346,74 @@ public final class AprsIsManager {
         if (!uplinkEnabled) {
             return false;
         }
+        String rawLogin = AprsIsPrefs.getPrefsRaw(context,
+                AprsIsPrefs.PREF_APRSIS_LOGIN);
+        String rawPass = AprsIsPrefs.getPrefsRaw(context,
+                AprsIsPrefs.PREF_APRSIS_PASSCODE);
         // APRS-IS servers drop uploads from unverified connections (passcode
         // empty → login as read-only N0CALL with passcode -1). Warn once so the
         // user knows the gateway "not forwarding" is a server-side rejection.
         if (!uplinkVerifiedWarned) {
-            String rawLogin = AprsIsPrefs.getPrefsRaw(context,
-                    AprsIsPrefs.PREF_APRSIS_LOGIN);
-            String rawPass = AprsIsPrefs.getPrefsRaw(context,
-                    AprsIsPrefs.PREF_APRSIS_PASSCODE);
             if (rawLogin == null || rawLogin.trim().isEmpty()
                     || rawPass == null || rawPass.trim().isEmpty()) {
                 uplinkVerifiedWarned = true;
                 appendLog("网关警告：登录呼号/验证码未填写（只读连接），APRS-IS 服务器会丢弃上行帧。"
-                        + "请在“设置”填写登录呼号后点“按登录呼号自动生成验证码”。");
+                        + "请在“设置”填写登录呼号与验证码。");
             }
         }
         if (running && client != null && client.isConnected()) {
-            boolean ok = client.sendLine(line);
-            appendLog(ok ? "网关 ↑ " + line : "网关：写入失败 — " + line);
+            // IGate-style rewrite: digipeater path replaced by the plugin
+            // gateway call (login callsign + "-AA"), so uploads identify the
+            // plugin as the gateway. Falls back to pass-through when no login
+            // callsign is configured.
+            String out = rewriteForIgate(line, rawLogin);
+            boolean ok = client.sendLine(out);
+            appendLog(ok ? "网关 ↑ " + out : "网关：写入失败 — " + out);
             return ok;
         }
         appendLog("网关：网络未连接，跳过 — " + line);
         return false;
+    }
+
+    /**
+     * Rewrites a decoded TNC2 line for IGate-style upload:
+     * {@code SRC>DST,DIGI1,DIGI2:INFO} becomes
+     * {@code SRC>DST,<LOGIN>-AA*:INFO}. Passes the line through unchanged when
+     * no login callsign is configured.
+     */
+    private static String rewriteForIgate(String line, String loginCall) {
+        if (line == null || line.isEmpty()) {
+            return line;
+        }
+        String call = loginCall == null ? "" : loginCall.trim().toUpperCase();
+        if (call.isEmpty()) {
+            return line;
+        }
+        int dash = call.indexOf('-');
+        if (dash > 0) {
+            call = call.substring(0, dash); // base callsign only
+        }
+        if (call.isEmpty()) {
+            return line;
+        }
+        int colon = line.indexOf(':');
+        if (colon <= 0) {
+            return line;
+        }
+        String header = line.substring(0, colon);
+        String info = line.substring(colon);
+        int gt = header.indexOf('>');
+        if (gt <= 0) {
+            return line;
+        }
+        String src = header.substring(0, gt);
+        String rest = header.substring(gt + 1);
+        int comma = rest.indexOf(',');
+        String dst = comma > 0 ? rest.substring(0, comma) : rest;
+        if (dst.isEmpty()) {
+            return line;
+        }
+        return src + ">" + dst + "," + call + "-AA*" + info;
     }
 
     // ---------------------------------------------------------------------

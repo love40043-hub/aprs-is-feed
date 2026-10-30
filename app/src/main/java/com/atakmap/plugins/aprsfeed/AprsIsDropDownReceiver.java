@@ -94,6 +94,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         manager.setLogListener(this);
         manager.setTncStatusListener(s -> onTncStatus(s));
         syncToggleButton();
+        // Force a status refresh on open so the server state line is never blank.
+        if (manager != null) {
+            onStatus(manager.getLastStatus());
+        }
         syncApfmBox();
         syncUplinkBox();
         syncVoiceBox();
@@ -176,23 +180,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         passcodeField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(passcodeField, matchWrap());
-
-        // Auto-generate the passcode from the login callsign (standard APRS-IS
-        // algorithm — same one the servers use to validate uploads).
-        Button genPassButton = new Button(pluginContext);
-        genPassButton.setText("按登录呼号自动生成验证码");
-        genPassButton.setTextColor(Color.WHITE);
-        genPassButton.setBackgroundColor(0xFF00695C);
-        genPassButton.setOnClickListener(v -> {
-            int code = AprsPasscode.compute(loginField.getText().toString());
-            if (code < 0) {
-                toast("请先填写登录呼号");
-                return;
-            }
-            passcodeField.setText(String.valueOf(code));
-            toast("验证码已生成: " + code);
-        });
-        root.addView(genPassButton, matchWrap());
 
         // Filter calls
         root.addView(buildLabel("显示呼号（逗号分隔）"), matchWrap());
@@ -365,14 +352,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         btToggleButton.setOnClickListener(v -> onBtToggleClicked());
         body.addView(btToggleButton, matchWrap());
 
-        // Status
-        body.addView(buildLabel("Status"), matchWrap());
-        statusView = new TextView(pluginContext);
-        statusView.setTextColor(STATUS_COLOR);
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        statusView.setPadding(0, dp(2), 0, dp(10));
-        body.addView(statusView, matchWrap());
-
         // Buttons row: single Start/Stop toggle + Clear Map
         LinearLayout buttons = new LinearLayout(pluginContext);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
@@ -433,6 +412,16 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         body.addView(pttButton, matchWrap());
+
+        // Server status: fixed outside the scroll area so it is always visible
+        // right above the LOG window.
+        root.addView(buildLabel("Status"), matchWrap());
+        statusView = new TextView(pluginContext);
+        statusView.setTextColor(STATUS_COLOR);
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        statusView.setPadding(0, dp(2), 0, dp(4));
+        statusView.setText("stopped");
+        root.addView(statusView, matchWrap());
 
         // LOG window (raw server lines + connection events), fixed compact
         // height at the bottom; content scrolls when it overflows.
