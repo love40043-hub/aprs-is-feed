@@ -228,6 +228,9 @@ public final class AprsIsClient {
                 handleLine(line);
                 fireLog(line);
             }
+            if (!stopRequested.get()) {
+                fireLog("服务器关闭了连接 (EOF)，3 秒后重连");
+            }
             return false;
         } catch (java.net.SocketTimeoutException e) {
             Log.w(TAG, "read timeout — reconnecting");
@@ -295,10 +298,13 @@ public final class AprsIsClient {
      * Opens a TCP socket to {@link #server}:{@link #port}.
      *
      * <p>Resolves every address of the hostname and tries them in order,
-     * <b>IPv6 first, IPv4 as fallback</b>. Some networks (carrier / firewall
-     * filtering) drop IPv4 traffic to APRS-IS ports while IPv6 works fine,
-     * so preferring IPv6 fixes endless "reconnecting" loops on those links.
-     * Literal IPs (v4 or v6) are returned as-is.</p>
+     * <b>IPv4 first, IPv6 as fallback</b>. Carrier / firewall links are often
+     * unstable for IPv6 long-lived TCP (the connection is accepted and the
+     * APRS-IS login verified, then the link is RST'd within seconds — which
+     * looked like an endless "connected → EOF → reconnect" loop). Preferring
+     * IPv4 avoids that on most consumer mobile networks; if IPv4 is dropped,
+     * every IPv6 address is still tried as a fallback. Literal IPs (v4 or v6)
+     * are returned as-is.</p>
      */
     private Socket openSocket() throws IOException {
         InetAddress[] addrs = InetAddress.getAllByName(server);
@@ -311,7 +317,7 @@ public final class AprsIsClient {
             public int compare(InetAddress a, InetAddress b) {
                 boolean a6 = a instanceof java.net.Inet6Address;
                 boolean b6 = b instanceof java.net.Inet6Address;
-                return a6 == b6 ? 0 : (a6 ? -1 : 1);
+                return a6 == b6 ? 0 : (a6 ? 1 : -1);
             }
         });
         IOException last = null;
