@@ -513,11 +513,23 @@ public final class AprsIsManager {
      * Toggle the voice gateway from the 设置 panel. Persists the switch and
      * starts/stops the audio channel + PTT button accordingly.
      */
+    /**
+     * Voice-gateway option: controls ONLY the voice/PTT feature, never the
+     * Bluetooth (TNC) connection itself.
+     *
+     * <p>When the radio is NOT connected, toggling this only records the
+     * setting — it must not open/close Bluetooth. When the radio IS connected,
+     * enabling it starts the audio channel now and disabling it stops it. The
+     * voice gateway also auto-starts on the next radio connect when enabled.</p>
+     */
     public void setVoiceEnabled(boolean on) {
         voiceEnabled = on;
         AprsIsPrefs.setVoiceEnabled(context, on);
         if (on) {
-            startVoice();
+            if (isTncRunning() && !isVoiceRunning()) {
+                startVoice();
+            }
+            // else: radio not connected — just record; it starts on connect.
         } else {
             stopVoice();
         }

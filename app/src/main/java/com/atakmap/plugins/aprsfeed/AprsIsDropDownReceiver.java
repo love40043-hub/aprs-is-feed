@@ -476,6 +476,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         if (manager.isRunning()) {
             manager.stop();
+            // Disconnect → the network status is cleared; it appears again
+            // only after the next successful server connect.
+            if (statusView != null) {
+                statusView.setText("");
+            }
             toast("APRS-IS feed stopped");
         } else {
             saveFromFields();
@@ -631,6 +636,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             // the radio is fully disconnected — otherwise the radio stays
             // connected via the audio link.
             manager.stopVoice();
+            // Clear the radio status label — it appears again on the next
+            // successful connect.
+            if (btStatusView != null) {
+                btStatusView.setText("");
+            }
             // Do NOT touch the 语音网关 option: syncVoiceBox reads the SAVED
             // setting, so the checkbox stays as the user left it and the
             // voice gateway starts again automatically on the next connect
@@ -678,12 +688,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     /** StatusListener for the Bluetooth TNC block. */
     public void onTncStatus(String status) {
         if (btStatusView != null && status != null) {
-            btStatusView.setText(status);
             // Connected → highlight the radio name so it is easy to spot.
             if (status.startsWith("TNC connected")
                     || status.startsWith("TNC 已连接")) {
                 btStatusView.setTextColor(0xFFA5D6A7);
                 btStatusView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                btStatusView.setText(status);
                 // Auto-start the voice gateway on radio connect when the
                 // option is enabled — the option itself is never changed.
                 if (manager != null && AprsIsPrefs.getVoiceEnabled(pluginContext)
@@ -693,6 +703,17 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             } else {
                 btStatusView.setTextColor(0xFF80CBC4);
                 btStatusView.setTypeface(android.graphics.Typeface.DEFAULT);
+                String s = status.trim();
+                // Disconnected/stopped → clear; the radio name appears again
+                // only on the next successful connect.
+                if (s.toLowerCase().contains("断开")
+                        || s.toLowerCase().contains("disconnect")
+                        || s.toLowerCase().contains("stopped")
+                        || s.toLowerCase().contains("stop")) {
+                    btStatusView.setText("");
+                } else {
+                    btStatusView.setText(status);
+                }
             }
         }
         syncBtToggleButton();
@@ -736,7 +757,16 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     @Override
     public void onStatus(String status) {
         if (statusView != null && status != null) {
-            statusView.setText(status);
+            String s = status.trim();
+            // Stopped/disconnected → clear; the status appears again only
+            // after the next successful connect.
+            if (s.equalsIgnoreCase("stopped") || s.equalsIgnoreCase("off")
+                    || s.toLowerCase().contains("断开")
+                    || s.toLowerCase().contains("disconnect")) {
+                statusView.setText("");
+            } else {
+                statusView.setText(status);
+            }
         }
         syncToggleButton();
     }
@@ -760,8 +790,15 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         logView.setText(sb.toString());
         // Auto-scroll the fixed LOG window to the bottom (newest line).
-        if (logScroll != null) {
-            logScroll.post(() -> logScroll.scrollTo(0, Integer.MAX_VALUE));
+        // Run after the layout pass so the scroll target uses the UPDATED
+        // content height — otherwise the window stops scrolling once the log
+        // grows taller than the viewport.
+        if (logScroll != null && logView != null) {
+            logView.post(() -> {
+                if (logScroll != null && logView != null) {
+                    logScroll.scrollTo(0, Math.max(0, logView.getHeight()));
+                }
+            });
         }
     }
 
