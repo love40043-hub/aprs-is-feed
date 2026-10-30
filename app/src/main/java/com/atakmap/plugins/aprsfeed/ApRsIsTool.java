@@ -24,7 +24,7 @@ public class ApRsIsTool extends AbstractPluginTool {
         try {
             Drawable d = context.getResources().getDrawable(
                     context.getResources().getIdentifier(
-                            "ic_aprsfeed_toolbar", "drawable", context.getPackageName()),
+                            "ic_aprsfeed", "drawable", context.getPackageName()),
                     context.getTheme());
             if (d != null) {
                 d = d.mutate();

@@ -273,6 +273,7 @@ public final class AprsIsManager {
     private volatile StatusListener panelTncStatusListener;
     private volatile boolean hideApfm;
     private volatile boolean uplinkEnabled;
+    private volatile boolean uplinkVerifiedWarned;
 
     public interface StatusListener {
         void onStatus(String status);
@@ -344,6 +345,21 @@ public final class AprsIsManager {
     private boolean forwardUplink(String line) {
         if (!uplinkEnabled) {
             return false;
+        }
+        // APRS-IS servers drop uploads from unverified connections (passcode
+        // empty → login as read-only N0CALL with passcode -1). Warn once so the
+        // user knows the gateway "not forwarding" is a server-side rejection.
+        if (!uplinkVerifiedWarned) {
+            String rawLogin = AprsIsPrefs.getPrefsRaw(context,
+                    AprsIsPrefs.PREF_APRSIS_LOGIN);
+            String rawPass = AprsIsPrefs.getPrefsRaw(context,
+                    AprsIsPrefs.PREF_APRSIS_PASSCODE);
+            if (rawLogin == null || rawLogin.trim().isEmpty()
+                    || rawPass == null || rawPass.trim().isEmpty()) {
+                uplinkVerifiedWarned = true;
+                appendLog("网关警告：登录呼号/验证码未填写（只读连接），APRS-IS 服务器会丢弃上行帧。"
+                        + "请在“设置”填写登录呼号后点“按登录呼号自动生成验证码”。");
+            }
         }
         if (running && client != null && client.isConnected()) {
             boolean ok = client.sendLine(line);
@@ -459,6 +475,23 @@ public final class AprsIsManager {
             stopVoice();
         }
         Log.i(TAG, "voiceEnabled=" + on);
+    }
+
+    /** Main-panel PTT: hold to transmit (mic → Bluetooth → radio). */
+    public void pttPress() {
+        if (voice != null && audioClient != null && audioClient.isRunning()) {
+            voice.press();
+            appendLog("PTT 按住 — 发射中");
+        } else {
+            appendLog("PTT: 语音网关未开启 — 请先在“设置”里打开语音网关");
+        }
+    }
+
+    /** Main-panel PTT: release to stop transmitting. */
+    public void pttRelease() {
+        if (voice != null) {
+            voice.release();
+        }
     }
 
     // ---------------------------------------------------------------------

@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
@@ -68,6 +69,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private Spinner btDeviceSpinner;
     private Button btToggleButton;
     private TextView btStatusView;
+    private Button pttButton;
     private final java.util.ArrayList<String> logBuffer = new java.util.ArrayList<>();
     private View panelView;
     private boolean dropDownVisible;
@@ -175,6 +177,23 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         root.addView(passcodeField, matchWrap());
 
+        // Auto-generate the passcode from the login callsign (standard APRS-IS
+        // algorithm — same one the servers use to validate uploads).
+        Button genPassButton = new Button(pluginContext);
+        genPassButton.setText("按登录呼号自动生成验证码");
+        genPassButton.setTextColor(Color.WHITE);
+        genPassButton.setBackgroundColor(0xFF00695C);
+        genPassButton.setOnClickListener(v -> {
+            int code = AprsPasscode.compute(loginField.getText().toString());
+            if (code < 0) {
+                toast("请先填写登录呼号");
+                return;
+            }
+            passcodeField.setText(String.valueOf(code));
+            toast("验证码已生成: " + code);
+        });
+        root.addView(genPassButton, matchWrap());
+
         // Filter calls
         root.addView(buildLabel("显示呼号（逗号分隔）"), matchWrap());
         filterField = buildEditText("", InputType.TYPE_CLASS_TEXT
@@ -267,10 +286,23 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (panelView != null) {
             return;
         }
-        ScrollView scroll = new ScrollView(pluginContext);
+        // The whole panel is a plain LinearLayout (NOT an outer ScrollView):
+        // an outer ScrollView would intercept vertical drags and the inner LOG
+        // ScrollView would never scroll — that was why the LOG content stayed
+        // stuck. Upper area scrolls inside its own ScrollView; the LOG window
+        // sits fixed at the bottom with a square height and scrolls internally.
         LinearLayout root = new LinearLayout(pluginContext);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        ScrollView upper = new ScrollView(pluginContext);
+        LinearLayout body = new LinearLayout(pluginContext);
+        body.setOrientation(LinearLayout.VERTICAL);
+        upper.addView(body, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        root.addView(upper, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Title
         TextView title = new TextView(pluginContext);
@@ -278,7 +310,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         title.setTextColor(0xFF00BCD4);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        root.addView(title, matchWrap());
+        body.addView(title, matchWrap());
 
         TextView subtitle = new TextView(pluginContext);
         subtitle.setText("Receive-only: read APRS position beacons from an APRS-IS "
@@ -286,7 +318,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         subtitle.setTextColor(LABEL_COLOR);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         subtitle.setPadding(0, dp(2), 0, dp(10));
-        root.addView(subtitle, matchWrap());
+        body.addView(subtitle, matchWrap());
 
         // 设置 sub-panel entry (server/port/login/passcode/filter/range/FMO)
         Button settingsButton = new Button(pluginContext);
@@ -294,7 +326,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         settingsButton.setTextColor(Color.WHITE);
         settingsButton.setBackgroundColor(0xFF37474F);
         settingsButton.setOnClickListener(v -> showSettings());
-        root.addView(settingsButton, matchWrap());
+        body.addView(settingsButton, matchWrap());
 
         TextView settingsHint = new TextView(pluginContext);
         settingsHint.setText("网络设置：服务器 / 端口 / 登录呼号 / 验证码 / "
@@ -302,7 +334,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         settingsHint.setTextColor(0xFF78909C);
         settingsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         settingsHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(settingsHint, matchWrap());
+        body.addView(settingsHint, matchWrap());
 
         // ------------------------------------------------------------------
         // Bluetooth TNC (radio) source — e.g. VGC VR-N76 KISS TNC
@@ -313,33 +345,33 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         btTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         btTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         btTitle.setPadding(0, dp(8), 0, dp(2));
-        root.addView(btTitle, matchWrap());
+        body.addView(btTitle, matchWrap());
 
-        root.addView(buildLabel("电台设备（蓝牙已配对）"), matchWrap());
+        body.addView(buildLabel("电台设备（蓝牙已配对）"), matchWrap());
         btDeviceSpinner = new Spinner(pluginContext);
         btDeviceSpinner.setPadding(0, dp(2), 0, dp(2));
-        root.addView(btDeviceSpinner, matchWrap());
+        body.addView(btDeviceSpinner, matchWrap());
 
         btStatusView = new TextView(pluginContext);
         btStatusView.setTextColor(0xFF80CBC4);
         btStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         btStatusView.setPadding(0, dp(2), 0, dp(6));
-        root.addView(btStatusView, matchWrap());
+        body.addView(btStatusView, matchWrap());
 
         btToggleButton = new Button(pluginContext);
         btToggleButton.setText("连接电台");
         btToggleButton.setTextColor(Color.WHITE);
         btToggleButton.setBackgroundColor(0xFF00695C);
         btToggleButton.setOnClickListener(v -> onBtToggleClicked());
-        root.addView(btToggleButton, matchWrap());
+        body.addView(btToggleButton, matchWrap());
 
         // Status
-        root.addView(buildLabel("Status"), matchWrap());
+        body.addView(buildLabel("Status"), matchWrap());
         statusView = new TextView(pluginContext);
         statusView.setTextColor(STATUS_COLOR);
         statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         statusView.setPadding(0, dp(2), 0, dp(10));
-        root.addView(statusView, matchWrap());
+        body.addView(statusView, matchWrap());
 
         // Buttons row: single Start/Stop toggle + Clear Map
         LinearLayout buttons = new LinearLayout(pluginContext);
@@ -355,9 +387,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 dp(44), 1f));
 
         Button clearButton = new Button(pluginContext);
-        clearButton.setText("Clear Map");
+        clearButton.setText("清空地图");
         clearButton.setTextColor(Color.WHITE);
-        clearButton.setBackgroundColor(0xFF37474F);
+        clearButton.setBackgroundColor(0xFF455A64);
         clearButton.setOnClickListener(v -> {
             if (manager != null) {
                 manager.clearMap();
@@ -367,10 +399,43 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         buttons.addView(clearButton, new LinearLayout.LayoutParams(0,
                 dp(44), 1f));
 
-        root.addView(buttons, matchWrap());
+        body.addView(buttons, matchWrap());
 
-        // LOG window (raw server lines + connection events), fixed square size below
-        // the buttons: height = panel width, content scrolls inside, never resizes.
+        // Main-panel PTT: hold to transmit, release to stop.
+        // (The round bottom-left map PTT is a separate map widget; both drive
+        // the same VoiceGateway.)
+        TextView pttLabel = buildLabel("PTT 远程发射（按住发射，松开停止）");
+        body.addView(pttLabel, matchWrap());
+        pttButton = new Button(pluginContext);
+        pttButton.setText("PTT");
+        pttButton.setTextColor(Color.WHITE);
+        pttButton.setBackgroundColor(0xFFBF360C);
+        pttButton.setPadding(0, dp(12), 0, dp(12));
+        pttButton.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        if (manager != null) {
+                            manager.pttPress();
+                        }
+                        v.setBackgroundColor(0xFFDD2C00);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        if (manager != null) {
+                            manager.pttRelease();
+                        }
+                        v.setBackgroundColor(0xFFBF360C);
+                        return true;
+                }
+                return false;
+            }
+        });
+        body.addView(pttButton, matchWrap());
+
+        // LOG window (raw server lines + connection events), fixed square size
+        // at the bottom: height = panel width, content scrolls inside.
         root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
         ScrollView logScroll = new ScrollView(pluginContext);
         logScroll.setFillViewport(true);
@@ -382,7 +447,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         logScroll.addView(logView, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
-        // LOG window: fixed square (height = panel width), content scrolls inside.
         int panelWidth = dp(160);
         try {
             android.util.DisplayMetrics dm = pluginContext.getResources()
@@ -399,10 +463,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 LinearLayout.LayoutParams.MATCH_PARENT, panelWidth));
         root.addView(logScroll, matchWrap());
 
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT));
-        panelView = scroll;
+        panelView = root;
     }
 
     /** Single toggle: press to start, press again to stop. */
@@ -523,7 +584,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 TextView tv = convertView instanceof TextView
                         ? (TextView) convertView : new TextView(pluginContext);
                 tv.setText(getItem(position));
-                tv.setTextColor(0xFFEEEEEE);
+                tv.setTextColor(0xFFFFB74D);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 return tv;
             }
@@ -533,7 +594,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 TextView tv = convertView instanceof TextView
                         ? (TextView) convertView : new TextView(pluginContext);
                 tv.setText(getItem(position));
-                tv.setTextColor(0xFFEEEEEE);
+                tv.setTextColor(0xFFFFB74D);
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 tv.setPadding(dp(8), dp(8), dp(8), dp(8));
                 return tv;

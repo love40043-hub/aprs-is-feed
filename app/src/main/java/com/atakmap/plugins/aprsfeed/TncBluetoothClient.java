@@ -44,6 +44,7 @@ public final class TncBluetoothClient {
     private volatile UplinkSender uplink;
     private Thread thread;
     private volatile boolean connected;
+    private volatile BluetoothSocket socket;
 
     /** Uplink hook: a decoded radio frame is offered for RF→IS forwarding. */
     public interface UplinkSender {
@@ -87,10 +88,19 @@ public final class TncBluetoothClient {
         thread.start();
     }
 
-    /** Stop and disconnect. Idempotent. */
+    /** Stop and disconnect. Idempotent. Closes the socket immediately so the
+     *  radio link drops right away (the reader thread is blocked in read() and
+     *  would otherwise keep the connection until a BT stack timeout). */
     public synchronized void stop() {
         stopRequested.set(true);
         running.set(false);
+        BluetoothSocket s = socket;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }
         if (thread != null) {
             thread.interrupt();
             thread = null;
@@ -126,7 +136,7 @@ public final class TncBluetoothClient {
 
     /** One connect → stream → read session. Returns false when it failed/ended. */
     private boolean connectOnce() throws IOException {
-        BluetoothSocket socket = null;
+        BluetoothSocket s = null;
         try {
             BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
             if (adapter == null) {
@@ -157,7 +167,8 @@ public final class TncBluetoothClient {
             //     SPP record over SDP but still answer on channel 1)
             //  3. insecure SPP (no pairing/encryption handshake)
             try {
-                socket = connectWithStrategies(device);
+                s = connectWithStrategies(device);
+                this.socket = s;
             } catch (SecurityException e) {
                 if (listener != null) {
                     listener.onStateChanged(false,
@@ -177,7 +188,7 @@ public final class TncBluetoothClient {
             Log.i(TAG, "connected " + devName + " " + deviceMac);
             fireLog("BT TNC connected · " + devName + " · " + deviceMac);
 
-            InputStream in = socket.getInputStream();
+            InputStream in = s.getInputStream();
             KissDecoder decoder = new KissDecoder();
             byte[] buf = new byte[512];
             int n;
@@ -191,9 +202,12 @@ public final class TncBluetoothClient {
             return false;
         } finally {
             connected = false;
+            if (socket == s) {
+                socket = null;
+            }
             try {
-                if (socket != null) {
-                    socket.close();
+                if (s != null) {
+                    s.close();
                 }
             } catch (IOException ignored) {
             }
