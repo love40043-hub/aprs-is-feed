@@ -94,6 +94,7 @@ public final class AprsIsManager {
         this.display = new AprsIsMapDisplay(mapView, context);
         this.hideApfm = AprsIsPrefs.getHideApfm(context);
         this.uplinkEnabled = AprsIsPrefs.getUplinkEnabled(context);
+        this.receiveEnabled = AprsIsPrefs.getReceiveEnabled(context);
     }
 
     /** True when the manager is running (user pressed Start). */
@@ -142,6 +143,7 @@ public final class AprsIsManager {
                     calls, rangeKm, centerLat, centerLon);
 
             client.configure(server, port, login, passcode, serverFilter, filter);
+            client.setReceiveEnabled(receiveEnabled);
             display.startSweeper();
             client.start();
             running = true;
@@ -273,6 +275,7 @@ public final class AprsIsManager {
     private volatile StatusListener panelTncStatusListener;
     private volatile boolean hideApfm;
     private volatile boolean uplinkEnabled;
+    private volatile boolean receiveEnabled;
     private volatile boolean uplinkVerifiedWarned;
 
     public interface StatusListener {
@@ -317,6 +320,30 @@ public final class AprsIsManager {
         }
         appendLog(hide ? ">>> block APFMO: ON" : ">>> block APFMO: OFF");
         Log.i(TAG, "hideApfm=" + hide);
+    }
+
+    // ---------------------------------------------------------------------
+    // Master receive switch: client connects but consumes NO server data
+    // ---------------------------------------------------------------------
+
+    /** True when the client should consume server data lines. */
+    public boolean isReceiveEnabled() {
+        return receiveEnabled;
+    }
+
+    /**
+     * Toggle the master receive switch. When OFF the client stays connected to
+     * the server but ignores every data line pushed by it (no map markers, no
+     * data LOG) — e.g. when the RF→IS gateway is used purely as a transmitter.
+     */
+    public void setReceiveEnabled(boolean on) {
+        receiveEnabled = on;
+        AprsIsPrefs.setReceiveEnabled(context, on);
+        if (client != null) {
+            client.setReceiveEnabled(on);
+        }
+        appendLog(on ? ">>> 读取服务器数据: 开" : ">>> 读取服务器数据: 关");
+        Log.i(TAG, "receiveEnabled=" + on);
     }
 
     // ---------------------------------------------------------------------

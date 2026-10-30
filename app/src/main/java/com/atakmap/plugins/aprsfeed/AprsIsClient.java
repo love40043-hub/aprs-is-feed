@@ -74,6 +74,8 @@ public final class AprsIsClient {
     private volatile String passcode = "";
     private volatile String serverFilter = ""; // empty = no server-side filter
     private volatile AprsIsFilter clientFilter = new AprsIsFilter(java.util.Collections.emptyList());
+    /** Master receive switch — when OFF the client consumes NO server data lines. */
+    private volatile boolean receiveEnabled = true;
     private final Listener listener;
     private Thread thread;
     private volatile boolean connected;
@@ -103,6 +105,11 @@ public final class AprsIsClient {
 
     public boolean isConnected() {
         return connected;
+    }
+
+    /** Toggles the master receive switch (thread-safe, applied on the next line). */
+    public void setReceiveEnabled(boolean on) {
+        receiveEnabled = on;
     }
 
     /** Start the reader thread. Idempotent. */
@@ -195,6 +202,11 @@ public final class AprsIsClient {
                 }
                 if (line.charAt(0) == '#') {
                     fireLog(line);
+                    continue;
+                }
+                // Master receive switch: when OFF, consume nothing the server
+                // pushes (no map display, no data LOG). Connection stays up.
+                if (!receiveEnabled) {
                     continue;
                 }
                 handleLine(line);

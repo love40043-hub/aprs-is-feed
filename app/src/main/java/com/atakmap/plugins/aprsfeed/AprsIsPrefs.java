@@ -30,6 +30,9 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_FILTER_CALLS = "aprsfeed_filter_calls";
     public static final String PREF_APRSIS_RANGE_KM = "aprsfeed_range_km";
     public static final String PREF_APRSIS_HIDE_APFM = "aprsfeed_hide_apfm";
+    /** Master receive switch: when OFF, the client still connects to the server
+     * but does NOT consume any data pushed by it (no map display, no data LOG). */
+    public static final String PREF_APRSIS_RECEIVE = "aprsfeed_receive";
     public static final String PREF_APRSIS_UPLINK = "aprsfeed_uplink";
     /** Voice gateway (Bluetooth audio channel + PTT button) master switch. */
     public static final String PREF_APRSIS_VOICE = "aprsfeed_voice";
@@ -205,6 +208,19 @@ public final class AprsIsPrefs {
 
     public static void setHideApfm(Context context, boolean hide) {
         set(context, PREF_APRSIS_HIDE_APFM, String.valueOf(hide));
+    }
+
+    /**
+     * Master receive switch: when OFF, the client connects to the server but
+     * ignores all data lines pushed by it (no map markers, no data LOG).
+     * Default ON — matches the historical receive-only behaviour.
+     */
+    public static boolean getReceiveEnabled(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_RECEIVE, "true"));
+    }
+
+    public static void setReceiveEnabled(Context context, boolean on) {
+        set(context, PREF_APRSIS_RECEIVE, String.valueOf(on));
     }
 
     /**

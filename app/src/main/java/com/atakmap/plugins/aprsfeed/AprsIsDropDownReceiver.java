@@ -60,6 +60,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText passcodeField;
     private EditText filterField;
     private EditText rangeField;
+    private CheckBox receiveBox;
     private CheckBox hideApfmBox;
     private CheckBox uplinkBox;
     private CheckBox voiceBox;
@@ -106,6 +107,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncApfmBox();
         syncUplinkBox();
         syncVoiceBox();
+        syncReceiveBox();
         syncBtToggleButton();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
@@ -203,6 +205,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         filterHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         filterHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(filterHint, matchWrap());
+
+        // Master receive switch: connect but consume no server data when OFF.
+        // Placed directly ABOVE the 屏蔽 FMO option (user request).
+        receiveBox = new CheckBox(pluginContext);
+        receiveBox.setText("读取服务器数据（连上后接收电台数据）");
+        receiveBox.setTextColor(0xFFCCCCCC);
+        receiveBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        receiveBox.setPadding(0, dp(2), 0, dp(2));
+        receiveBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setReceiveEnabled(checked);
+            }
+        });
+        root.addView(receiveBox, matchWrap());
 
         // Quick filter: hide stations whose path contains APFM (APFM02 etc.)
         hideApfmBox = new CheckBox(pluginContext);
@@ -500,6 +516,26 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         toggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF1B5E20);
     }
 
+    /** Syncs the 读取服务器数据 checkbox with the saved setting. */
+    private void syncReceiveBox() {
+        if (receiveBox == null) {
+            return;
+        }
+        boolean checked = manager != null
+                ? manager.isReceiveEnabled()
+                : AprsIsPrefs.getReceiveEnabled(pluginContext);
+        if (receiveBox.isChecked() == checked) {
+            return;
+        }
+        receiveBox.setOnCheckedChangeListener(null);
+        receiveBox.setChecked(checked);
+        receiveBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setReceiveEnabled(c);
+            }
+        });
+    }
+
     /** Syncs the 屏蔽FMO checkbox with the manager state without re-triggering it. */
     private void syncApfmBox() {
         if (hideApfmBox == null) {
@@ -790,13 +826,16 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         logView.setText(sb.toString());
         // Auto-scroll the fixed LOG window to the bottom (newest line).
-        // Run after the layout pass so the scroll target uses the UPDATED
-        // content height — otherwise the window stops scrolling once the log
-        // grows taller than the viewport.
+        // fullScroll(FOCUS_DOWN) targets the real max scroll of the content;
+        // a synchronous call covers the case where layout already ran, and the
+        // posted follow-up covers the case where the TextView's height only
+        // updates on the NEXT layout pass (which is why the window used to
+        // stop scrolling after the log grew taller than the viewport).
         if (logScroll != null && logView != null) {
+            logScroll.fullScroll(View.FOCUS_DOWN);
             logView.post(() -> {
                 if (logScroll != null && logView != null) {
-                    logScroll.scrollTo(0, Math.max(0, logView.getHeight()));
+                    logScroll.fullScroll(View.FOCUS_DOWN);
                 }
             });
         }
