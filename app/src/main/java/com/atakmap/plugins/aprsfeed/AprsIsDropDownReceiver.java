@@ -439,7 +439,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 ScrollView.LayoutParams.WRAP_CONTENT));
         logScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
-        root.addView(logScroll, matchWrap());
+        // Fixed compact height. Do NOT pass matchWrap() here: addView replaces
+        // the child's LayoutParams, and WRAP_CONTENT would make the LOG grow
+        // with its content and push the rest of the panel off screen.
+        root.addView(logScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
 
         panelView = root;
     }

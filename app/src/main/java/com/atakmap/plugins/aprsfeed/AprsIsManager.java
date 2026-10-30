@@ -378,8 +378,9 @@ public final class AprsIsManager {
     /**
      * Rewrites a decoded TNC2 line for IGate-style upload:
      * {@code SRC>DST,DIGI1,DIGI2:INFO} becomes
-     * {@code SRC>DST,<LOGIN>-AA*:INFO}. Passes the line through unchanged when
-     * no login callsign is configured.
+     * {@code SRC>DST,<LOGIN>:INFO} — the digipeater path is replaced by the
+     * plugin callsign alone (no suffix). Passes the line through unchanged
+     * when no login callsign is configured.
      */
     private static String rewriteForIgate(String line, String loginCall) {
         if (line == null || line.isEmpty()) {
@@ -413,7 +414,7 @@ public final class AprsIsManager {
         if (dst.isEmpty()) {
             return line;
         }
-        return src + ">" + dst + "," + call + "-AA*" + info;
+        return src + ">" + dst + "," + call + info;
     }
 
     // ---------------------------------------------------------------------
