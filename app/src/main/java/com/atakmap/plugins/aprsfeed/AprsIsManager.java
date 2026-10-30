@@ -97,10 +97,12 @@ public final class AprsIsManager {
     public AprsIsManager(Context context, MapView mapView) {
         this.context = context;
         this.mapView = mapView;
-        // Bind settings storage to ATAK's own data dir (MapView context) so the
-        // settings survive plugin re-installs (see AprsIsPrefs.init).
-        if (mapView != null) {
-            AprsIsPrefs.init(mapView.getContext());
+        // Settings live under the PLUGIN's own data dir (plugin context), so
+        // uninstalling the plugin APK drops them and a fresh install starts from
+        // defaults; quitting/restarting ATAK keeps them (Android only deletes
+        // app data on uninstall).
+        if (context != null) {
+            AprsIsPrefs.init(context);
         }
         this.display = new AprsIsMapDisplay(mapView, context);
         this.hideApfm = AprsIsPrefs.getHideApfm(context);

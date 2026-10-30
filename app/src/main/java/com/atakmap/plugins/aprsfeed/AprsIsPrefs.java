@@ -45,15 +45,15 @@ public final class AprsIsPrefs {
     private static final String PRIVATE_PREFS = "aprsfeed_prefs";
 
     /**
-     * ATAK's own Context (from the MapView). Settings are stored under the ATAK
-     * package's data directory, so they survive plugin re-installs (uninstall of
-     * the plugin APK wipes the plugin's own data dir — that is why storing on the
-     * plugin context alone lost the settings even though the JVM round-trip was
-     * correct). Falls back to the caller's application context when not set.
+     * The plugin's own Context. Settings live under the PLUGIN package's data
+     * directory: they survive quitting/restarting ATAK and APK upgrades, but a
+     * real uninstall wipes the plugin data dir, so a fresh reinstall starts from
+     * defaults (this is the desired behaviour). Falls back to the caller's
+     * application context when not set.
      */
     private static volatile Context atakContext;
 
-    /** Bind the storage context to ATAK's MapView context (call once per open). */
+    /** Bind the storage context (call once per open; plugin context). */
     public static void init(Context atak) {
         if (atak != null) {
             atakContext = atak.getApplicationContext() != null
@@ -61,7 +61,7 @@ public final class AprsIsPrefs {
         }
     }
 
-    /** Resolve the storage context: ATAK main context preferred, else app context. */
+    /** Resolve the storage context: plugin context preferred, else app context. */
     private static Context ctxOf(Context context) {
         if (atakContext != null) {
             return atakContext;

@@ -87,10 +87,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         this.pluginContext = pluginContext;
         this.manager = manager;
         this.mapView = mapView;
-        // Settings live under ATAK's own data dir (MapView context), so they
-        // survive re-installing/updating the plugin APK.
-        if (mapView != null) {
-            AprsIsPrefs.init(mapView.getContext());
+        // Settings live under the PLUGIN's own data dir (plugin context), so
+        // uninstalling the plugin APK drops them and a fresh install starts
+        // from defaults; quitting/restarting ATAK keeps them.
+        if (pluginContext != null) {
+            AprsIsPrefs.init(pluginContext);
         }
     }
 
