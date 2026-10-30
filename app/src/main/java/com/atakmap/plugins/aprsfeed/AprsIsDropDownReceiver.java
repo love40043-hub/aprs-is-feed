@@ -331,7 +331,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         // Title
         TextView title = new TextView(pluginContext);
-        title.setText("APRS 电台网关");
+        title.setText("APRS 工具");
         title.setTextColor(0xFF00BCD4);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -405,7 +405,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         buttons.setPadding(0, dp(4), 0, 0);
 
         toggleButton = new Button(pluginContext);
-        toggleButton.setText("Start");
+        toggleButton.setText("开始");
         toggleButton.setTextColor(Color.WHITE);
         toggleButton.setBackgroundColor(0xFF1B5E20);
         toggleButton.setOnClickListener(v -> onToggleClicked());
@@ -507,11 +507,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             if (statusView != null) {
                 statusView.setText("");
             }
-            toast("APRS-IS feed stopped");
+            toast("已停止 APRS 网络");
         } else {
             saveFromFields();
             manager.start();
-            toast("APRS-IS feed started");
+            toast("已开始 APRS 网络");
         }
         syncToggleButton();
     }
@@ -522,7 +522,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             return;
         }
         boolean running = manager != null && manager.isRunning();
-        toggleButton.setText(running ? "Stop" : "Start");
+        toggleButton.setText(running ? "停止" : "开始");
         toggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF1B5E20);
     }
 
