@@ -381,24 +381,19 @@ public final class AprsIsManager {
 
     /**
      * Rewrites a decoded TNC2 line with the standard IGate upload path:
-     * {@code SRC>DST,DIGI1,DIGI2:INFO} becomes
-     * {@code SRC>DST,<LOGIN>*:INFO} — the digipeater path is replaced by the
-     * gateway callsign (base, no SSID) followed by {@code *}. Returns
-     * {@code null} (skip, do NOT pass through) when the line is malformed or
-     * no login callsign is configured.
+     * {@code SRC>DST,DIGI1,DIGI2:INFO} becomes {@code SRC>DST:INFO} — the
+     * digipeater path is dropped (no pass-through) and NO callsign or {@code *}
+     * is injected by the client. The APRS-IS server adds the qAR/qAS marker
+     * and the IGate callsign automatically (e.g. {@code ...:INFO} shows up as
+     * {@code SRC>DST,qAS,<LOGIN>*:INFO} on aprs.fi). Returns {@code null}
+     * (skip, do NOT pass through) when the line is malformed or no login
+     * callsign is configured.
      */
     private static String rewriteForIgate(String line, String loginCall) {
         if (line == null || line.isEmpty()) {
             return null;
         }
         String call = loginCall == null ? "" : loginCall.trim().toUpperCase();
-        if (call.isEmpty()) {
-            return null;
-        }
-        int dash = call.indexOf('-');
-        if (dash > 0) {
-            call = call.substring(0, dash); // base callsign only
-        }
         if (call.isEmpty()) {
             return null;
         }
@@ -419,7 +414,7 @@ public final class AprsIsManager {
         if (dst.isEmpty()) {
             return null;
         }
-        return src + ">" + dst + "," + call + "*" + info;
+        return src + ">" + dst + info;
     }
 
     // ---------------------------------------------------------------------
