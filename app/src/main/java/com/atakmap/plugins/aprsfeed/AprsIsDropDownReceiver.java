@@ -82,6 +82,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             return;
         }
         ensurePanel();
+        ensureSettingsPanel();
         loadFromPrefs();
         refreshBtDevices();
         manager.setStatusListener(this);
@@ -94,6 +95,125 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
                 false, this);
+    }
+
+    // ---------------------------------------------------------------------
+    // Sub-panel navigation: main panel ⇄ "设置" (network settings)
+    // ---------------------------------------------------------------------
+
+    private View settingsView;
+
+    /** Opens the 设置 sub-panel (server/port/login/passcode/filter/range/FMO). */
+    private void showSettings() {
+        ensureSettingsPanel();
+        loadFromPrefs();
+        showDropDown(settingsView,
+                HALF_WIDTH, FULL_HEIGHT,
+                FULL_WIDTH, HALF_HEIGHT,
+                false, this);
+    }
+
+    /** Saves the 设置 sub-panel values and returns to the main panel. */
+    private void backToMain() {
+        saveFromFields();
+        toast("设置已保存");
+        showDropDown(panelView,
+                HALF_WIDTH, FULL_HEIGHT,
+                FULL_WIDTH, HALF_HEIGHT,
+                false, this);
+    }
+
+    /** Builds the 设置 sub-panel with all network/APRS-IS fields. */
+    private void ensureSettingsPanel() {
+        if (settingsView != null) {
+            return;
+        }
+        ScrollView scroll = new ScrollView(pluginContext);
+        LinearLayout root = new LinearLayout(pluginContext);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        TextView title = new TextView(pluginContext);
+        title.setText("设置");
+        title.setTextColor(0xFF00BCD4);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        root.addView(title, matchWrap());
+
+        Button backButton = new Button(pluginContext);
+        backButton.setText("返回");
+        backButton.setTextColor(Color.WHITE);
+        backButton.setBackgroundColor(0xFF37474F);
+        backButton.setOnClickListener(v -> backToMain());
+        root.addView(backButton, matchWrap());
+
+        // Server
+        root.addView(buildLabel("服务器（域名或 IP）"), matchWrap());
+        serverField = buildEditText("", InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_URI);
+        root.addView(serverField, matchWrap());
+
+        // Port
+        root.addView(buildLabel("端口"), matchWrap());
+        portField = buildEditText("", InputType.TYPE_CLASS_NUMBER);
+        root.addView(portField, matchWrap());
+
+        // Login callsign
+        root.addView(buildLabel("登录呼号（APRS-IS 用户）"), matchWrap());
+        loginField = buildEditText("", InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        root.addView(loginField, matchWrap());
+
+        // Passcode
+        root.addView(buildLabel("验证码（留空 = 只读 pass -1）"), matchWrap());
+        passcodeField = buildEditText("", InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(passcodeField, matchWrap());
+
+        // Filter calls
+        root.addView(buildLabel("显示呼号（逗号分隔）"), matchWrap());
+        filterField = buildEditText("", InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        root.addView(filterField, matchWrap());
+
+        TextView filterHint = new TextView(pluginContext);
+        filterHint.setText("BG6ABC = 基呼 + 全部后缀 · BG6ABC-9 = 仅该后缀 · 留空 = 全部电台");
+        filterHint.setTextColor(0xFF78909C);
+        filterHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        filterHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(filterHint, matchWrap());
+
+        // Quick filter: hide stations whose path contains APFM (APFM02 etc.)
+        hideApfmBox = new CheckBox(pluginContext);
+        hideApfmBox.setText("屏蔽 FMO");
+        hideApfmBox.setTextColor(0xFFCCCCCC);
+        hideApfmBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hideApfmBox.setPadding(0, dp(2), 0, dp(10));
+        hideApfmBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setHideApfm(checked);
+            }
+        });
+        root.addView(hideApfmBox, matchWrap());
+
+        // Range filter (km, centred on the current map view)
+        root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
+        rangeField = buildEditText(AprsIsPrefs.DEFAULT_RANGE_KM,
+                InputType.TYPE_CLASS_NUMBER);
+        root.addView(rangeField, matchWrap());
+
+        TextView rangeHint = new TextView(pluginContext);
+        rangeHint.setText("留空/0 = 不限范围 · 例如 2000 ≈ 全国 · "
+                + "服务器按地图中心半径推送电台");
+        rangeHint.setTextColor(0xFF78909C);
+        rangeHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        rangeHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(rangeHint, matchWrap());
+
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        settingsView = scroll;
     }
 
     private void ensurePanel() {
@@ -121,69 +241,21 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         subtitle.setPadding(0, dp(2), 0, dp(10));
         root.addView(subtitle, matchWrap());
 
-        // Server
-        root.addView(buildLabel("Server (hostname or IP)"), matchWrap());
-        serverField = buildEditText("", InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_URI);
-        root.addView(serverField, matchWrap());
+        // 设置 sub-panel entry (server/port/login/passcode/filter/range/FMO)
+        Button settingsButton = new Button(pluginContext);
+        settingsButton.setText("设置");
+        settingsButton.setTextColor(Color.WHITE);
+        settingsButton.setBackgroundColor(0xFF37474F);
+        settingsButton.setOnClickListener(v -> showSettings());
+        root.addView(settingsButton, matchWrap());
 
-        // Port
-        root.addView(buildLabel("Port"), matchWrap());
-        portField = buildEditText("", InputType.TYPE_CLASS_NUMBER);
-        root.addView(portField, matchWrap());
-
-        // Login callsign
-        root.addView(buildLabel("Login callsign (APRS-IS user)"), matchWrap());
-        loginField = buildEditText("", InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        root.addView(loginField, matchWrap());
-
-        // Passcode
-        root.addView(buildLabel("Passcode (blank = read-only pass -1)"), matchWrap());
-        passcodeField = buildEditText("", InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(passcodeField, matchWrap());
-
-        // Filter calls
-        root.addView(buildLabel("Show callsigns (comma separated)"), matchWrap());
-        filterField = buildEditText("", InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        root.addView(filterField, matchWrap());
-
-        TextView filterHint = new TextView(pluginContext);
-        filterHint.setText("BG6ABC = base call + every SSID suffix · "
-                + "BG6ABC-9 = only that suffix · empty = all stations");
-        filterHint.setTextColor(0xFF78909C);
-        filterHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        filterHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(filterHint, matchWrap());
-
-        // Quick filter: hide stations whose path contains APFM (APFM02 etc.)
-        hideApfmBox = new CheckBox(pluginContext);
-        hideApfmBox.setText("Block FMO");
-        hideApfmBox.setTextColor(0xFFCCCCCC);
-        hideApfmBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        hideApfmBox.setPadding(0, dp(2), 0, dp(10));
-        hideApfmBox.setOnCheckedChangeListener((b, checked) -> {
-            if (manager != null) {
-                manager.setHideApfm(checked);
-            }
-        });
-        root.addView(hideApfmBox, matchWrap());
-
-        // Range filter (km, centred on the current map view)
-        root.addView(buildLabel("Range (km, centred on map view)"), matchWrap());
-        rangeField = buildEditText(AprsIsPrefs.DEFAULT_RANGE_KM,
-                InputType.TYPE_CLASS_NUMBER);
-        root.addView(rangeField, matchWrap());
-
-        TextView rangeHint = new TextView(pluginContext);
-        rangeHint.setText("empty/0 = no range filter · e.g. 2000 ≈ nationwide · "
-                + "server pushes stations within this radius of the map centre");
-        rangeHint.setTextColor(0xFF78909C);
-        rangeHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        rangeHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(rangeHint, matchWrap());
+        TextView settingsHint = new TextView(pluginContext);
+        settingsHint.setText("网络设置：服务器 / 端口 / 登录呼号 / 验证码 / "
+                + "显示呼号过滤 / 屏蔽 FMO / 范围");
+        settingsHint.setTextColor(0xFF78909C);
+        settingsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        settingsHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(settingsHint, matchWrap());
 
         // ------------------------------------------------------------------
         // Bluetooth TNC (radio) source — e.g. VGC VR-N76 KISS TNC
@@ -547,6 +619,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             manager.setTncStatusListener(null);
         }
         panelView = null;
+        settingsView = null;
         serverField = null;
         portField = null;
         loginField = null;
