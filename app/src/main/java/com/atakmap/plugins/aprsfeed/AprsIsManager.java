@@ -362,11 +362,15 @@ public final class AprsIsManager {
             }
         }
         if (running && client != null && client.isConnected()) {
-            // IGate-style rewrite: digipeater path replaced by the plugin
-            // gateway call (login callsign + "-AA"), so uploads identify the
-            // plugin as the gateway. Falls back to pass-through when no login
-            // callsign is configured.
+            // Standard IGate upload path: SRC>DST,<login-call>*:INFO — the
+            // digipeater path is always rewritten to the gateway callsign with
+            // a star (used-marker). No pass-through of the raw RF path; frames
+            // are skipped when no login callsign is configured.
             String out = rewriteForIgate(line, rawLogin);
+            if (out == null) {
+                appendLog("网关：未配置登录呼号，跳过上行（不允许透传原始路径）— " + line);
+                return false;
+            }
             boolean ok = client.sendLine(out);
             appendLog(ok ? "网关 ↑ " + out : "网关：写入失败 — " + out);
             return ok;
@@ -376,45 +380,46 @@ public final class AprsIsManager {
     }
 
     /**
-     * Rewrites a decoded TNC2 line for IGate-style upload:
+     * Rewrites a decoded TNC2 line with the standard IGate upload path:
      * {@code SRC>DST,DIGI1,DIGI2:INFO} becomes
-     * {@code SRC>DST,<LOGIN>:INFO} — the digipeater path is replaced by the
-     * plugin callsign alone (no suffix). Passes the line through unchanged
-     * when no login callsign is configured.
+     * {@code SRC>DST,<LOGIN>*:INFO} — the digipeater path is replaced by the
+     * gateway callsign (base, no SSID) followed by {@code *}. Returns
+     * {@code null} (skip, do NOT pass through) when the line is malformed or
+     * no login callsign is configured.
      */
     private static String rewriteForIgate(String line, String loginCall) {
         if (line == null || line.isEmpty()) {
-            return line;
+            return null;
         }
         String call = loginCall == null ? "" : loginCall.trim().toUpperCase();
         if (call.isEmpty()) {
-            return line;
+            return null;
         }
         int dash = call.indexOf('-');
         if (dash > 0) {
             call = call.substring(0, dash); // base callsign only
         }
         if (call.isEmpty()) {
-            return line;
+            return null;
         }
         int colon = line.indexOf(':');
         if (colon <= 0) {
-            return line;
+            return null;
         }
         String header = line.substring(0, colon);
         String info = line.substring(colon);
         int gt = header.indexOf('>');
         if (gt <= 0) {
-            return line;
+            return null;
         }
         String src = header.substring(0, gt);
         String rest = header.substring(gt + 1);
         int comma = rest.indexOf(',');
         String dst = comma > 0 ? rest.substring(0, comma) : rest;
         if (dst.isEmpty()) {
-            return line;
+            return null;
         }
-        return src + ">" + dst + "," + call + info;
+        return src + ">" + dst + "," + call + "*" + info;
     }
 
     // ---------------------------------------------------------------------
