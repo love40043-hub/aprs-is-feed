@@ -77,6 +77,9 @@ public final class AprsIsManager {
             tncStatus = connected ? "TNC connected · " + detail : "TNC " + detail;
             Log.i(TAG, "tnc state: " + tncStatus);
             publishTncStatus();
+            // Every Bluetooth event goes to the shared LOG window too, so the user
+            // can see connect/disconnect/errors without hunting the status line.
+            appendLog("BT TNC: " + tncStatus);
         }
 
         @Override
@@ -193,6 +196,20 @@ public final class AprsIsManager {
             return;
         }
         try {
+            // Android 12+ needs the runtime "Nearby devices" permission to open a
+            // Bluetooth socket. ATAK's Permissions helper checks it for us; if it is
+            // missing we stop with a clear LOG line instead of failing silently.
+            try {
+                if (!com.atakmap.app.Permissions.checkPermission(context,
+                        android.Manifest.permission.BLUETOOTH_CONNECT)) {
+                    tncStatus = "需要“附近设备”蓝牙权限";
+                    appendLog("BT TNC: 缺少蓝牙权限 — 请在系统设置 → 应用 → ATAK 中授予“附近设备”后重试");
+                    publishTncStatus();
+                    return;
+                }
+            } catch (Exception ignored) {
+                // Older ATAK / older Android: permission not gated at runtime.
+            }
             if (tnc == null) {
                 tnc = new TncBluetoothClient(tncListener);
             }
@@ -207,6 +224,7 @@ public final class AprsIsManager {
         } catch (Exception e) {
             Log.e(TAG, "TNC start failed", e);
             tncStatus = "TNC start failed: " + e.getMessage();
+            appendLog("BT TNC: start failed — " + e.getMessage());
             publishTncStatus();
         }
     }

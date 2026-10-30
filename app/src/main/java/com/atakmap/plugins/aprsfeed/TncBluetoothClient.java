@@ -138,17 +138,22 @@ public final class TncBluetoothClient {
             BluetoothDevice device = adapter.getRemoteDevice(deviceMac);
             // Cancel discovery so it does not slow down the connection.
             adapter.cancelDiscovery();
+            // Three connection strategies, in order (mirrors the UV-Pro plugin,
+            // which is known to work with the VR-N76):
+            //  1. standard SPP UUID
+            //  2. reflection RFCOMM channel 1 (radios that do not expose a usable
+            //     SPP record over SDP but still answer on channel 1)
+            //  3. insecure SPP (no pairing/encryption handshake)
             try {
-                socket = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                socket = connectWithStrategies(device);
             } catch (SecurityException e) {
                 if (listener != null) {
                     listener.onStateChanged(false,
                             "Bluetooth permission denied — grant ATAK "
-                                    + "“Nearby devices” permission in system settings");
+                                    + "\u201cNearby devices\u201d permission in system settings");
                 }
                 return false;
             }
-            socket.connect();
             connected = true;
             if (listener != null) {
                 listener.onStateChanged(true, device.getName() + " (" + deviceMac + ")");
@@ -189,6 +194,43 @@ public final class TncBluetoothClient {
         }
         AprsFeedLineRouter.route(line, clientFilter, listener);
         fireLog(line);
+    }
+
+    /**
+     * Tries the three connection strategies in order and returns the first
+     * connected socket.
+     */
+    private BluetoothSocket connectWithStrategies(BluetoothDevice device)
+            throws IOException {
+        // 1) Standard SPP UUID
+        try {
+            BluetoothSocket s = device.createRfcommSocketToServiceRecord(SPP_UUID);
+            s.connect();
+            return s;
+        } catch (IOException e) {
+            fireLog("SPP UUID connect failed: " + e.getMessage());
+        }
+        // 2) Reflection RFCOMM channel 1 (many handheld radios answer there even
+        //    when the SDP SPP record lookup fails)
+        try {
+            java.lang.reflect.Method m = device.getClass().getMethod(
+                    "createRfcommSocket", int.class);
+            BluetoothSocket s = (BluetoothSocket) m.invoke(device, 1);
+            s.connect();
+            fireLog("connected via RFCOMM channel 1");
+            return s;
+        } catch (Exception e) {
+            fireLog("RFCOMM ch1 connect failed: " + e.getMessage());
+        }
+        // 3) Insecure SPP (no encryption handshake)
+        try {
+            BluetoothSocket s = device.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
+            s.connect();
+            fireLog("connected via insecure SPP");
+            return s;
+        } catch (IOException e) {
+            throw e;
+        }
     }
 
     /** Emits a line to the LOG listener (truncated so a busy feed cannot flood the UI). */

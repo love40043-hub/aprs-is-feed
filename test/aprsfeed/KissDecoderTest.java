@@ -43,6 +43,24 @@ public class KissDecoderTest {
         return b;
     }
 
+    /**
+     * 7-byte address block using the VGC / UV-Pro bit layout used by the VR-N76:
+     * reserved bits 5-6 preset, SSID in bits 1-4, "last address" in bit 0.
+     */
+    private static byte[] addrBlockUVPro(String call, int ssid, boolean isLast) {
+        byte[] b = new byte[7];
+        for (int i = 0; i < 6; i++) {
+            char c = i < call.length() ? call.charAt(i) : ' ';
+            b[i] = (byte) ((c << 1) & 0xFE);
+        }
+        int s = 0x60 | ((ssid & 0x0F) << 1);
+        if (isLast) {
+            s |= 0x01;
+        }
+        b[6] = (byte) s;
+        return b;
+    }
+
     /** Builds a raw AX.25 UI frame: dst, src, digis, control 0x03, PID 0xF0, info. */
     private static byte[] ax25Frame(String dst, int dstSsid, String src, int srcSsid,
                                     String[] digis, int[] digiSsids, byte[] info) {
@@ -154,6 +172,28 @@ public class KissDecoderTest {
         List<String> lines6 = feedChunked(new KissDecoder(), kissFrame(ax6), 512);
         check("non-UI frame ignored", lines6.isEmpty(), true);
 
+        // 6b) UI with poll/final (0x13) must still decode — some TNCs send this
+        byte[] ax6b = ax25Frame("APRS", 0, "BG6ABC", 0, null, null,
+                "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        ax6b[14] = (byte) 0x13;
+        List<String> lines6b = feedChunked(new KissDecoder(), kissFrame(ax6b), 512);
+        check("UI+PF frame decoded", lines6b.size() == 1, true);
+        if (lines6b.size() == 1) {
+            check("UI+PF line content",
+                    lines6b.get(0).equals("BG6ABC>APRS:!3107.65N/12131.00E-"), true);
+        }
+
+        // 6c) PID 0x00 (no layer-3) must still decode — APRS uses 0xF0 but TNCs vary
+        byte[] ax6c = ax25Frame("APRS", 0, "BG6ABC", 0, null, null,
+                "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        ax6c[15] = (byte) 0x00; // PID byte
+        List<String> lines6c = feedChunked(new KissDecoder(), kissFrame(ax6c), 512);
+        check("PID 0x00 frame decoded", lines6c.size() == 1, true);
+        if (lines6c.size() == 1) {
+            check("PID 0x00 line content",
+                    lines6c.get(0).equals("BG6ABC>APRS:!3107.65N/12131.00E-"), true);
+        }
+
         // 7) Multi-frame stream in one feed call
         byte[] ax7a = ax25Frame("APRS", 0, "BG6AAA", 0, null, null,
                 "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
@@ -167,6 +207,52 @@ public class KissDecoderTest {
         if (lines7.size() == 2) {
             check("multi frame1", lines7.get(0).equals("BG6AAA>APRS:!3107.65N/12131.00E-"), true);
             check("multi frame2", lines7.get(1).equals("BG6BBB-1>APRS:!3443.50N/11824.50W#"), true);
+        }
+
+        // 8) VGC / UV-Pro (VR-N76) bit layout — SSID in bits 1-4, last in bit 0
+        byte[] uv1 = new ByteArrayOutputStream() {{
+            writeBytes(addrBlockUVPro("APRS", 0, false));
+            writeBytes(addrBlockUVPro("BG6ABC", 9, true));
+            write(0x03);
+            write(0xF0);
+            writeBytes("!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        }}.toByteArray();
+        List<String> lines8 = feedChunked(new KissDecoder(), kissFrame(uv1), 512);
+        check("UV-Pro layout frame decoded", lines8.size() == 1, true);
+        if (lines8.size() == 1) {
+            check("UV-Pro line content",
+                    lines8.get(0).equals("BG6ABC-9>APRS:!3107.65N/12131.00E-"), true);
+        }
+
+        // 8b) UV-Pro layout with digipeater
+        byte[] uv2 = new ByteArrayOutputStream() {{
+            writeBytes(addrBlockUVPro("APRS", 0, false));
+            writeBytes(addrBlockUVPro("BG6ABC", 0, false));
+            writeBytes(addrBlockUVPro("WIDE1", 1, true));
+            write(0x03);
+            write(0xF0);
+            writeBytes("!3443.50N/11824.50W#".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        }}.toByteArray();
+        List<String> lines8b = feedChunked(new KissDecoder(), kissFrame(uv2), 512);
+        check("UV-Pro digi frame decoded", lines8b.size() == 1, true);
+        if (lines8b.size() == 1) {
+            check("UV-Pro digi line content",
+                    lines8b.get(0).equals("BG6ABC>APRS,WIDE1-1:!3443.50N/11824.50W#"), true);
+        }
+
+        // 8c) UV-Pro layout with odd SSID — must not be mistaken for a digi boundary
+        byte[] uv3 = new ByteArrayOutputStream() {{
+            writeBytes(addrBlockUVPro("APRS", 0, false));
+            writeBytes(addrBlockUVPro("BG6ABC", 3, true));
+            write(0x03);
+            write(0xF0);
+            writeBytes("!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        }}.toByteArray();
+        List<String> lines8c = feedChunked(new KissDecoder(), kissFrame(uv3), 512);
+        check("UV-Pro odd-SSID frame decoded", lines8c.size() == 1, true);
+        if (lines8c.size() == 1) {
+            check("UV-Pro odd-SSID content",
+                    lines8c.get(0).equals("BG6ABC-3>APRS:!3107.65N/12131.00E-"), true);
         }
 
         System.out.println("KissDecoderTest " + (failures == 0 ? "ALL PASS" : failures + " FAIL"));

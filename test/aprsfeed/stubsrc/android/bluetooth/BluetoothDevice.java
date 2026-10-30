@@ -18,4 +18,9 @@ public final class BluetoothDevice {
             throws IOException {
         return null;
     }
+
+    public BluetoothSocket createInsecureRfcommSocketToServiceRecord(UUID uuid)
+            throws IOException {
+        return null;
+    }
 }
