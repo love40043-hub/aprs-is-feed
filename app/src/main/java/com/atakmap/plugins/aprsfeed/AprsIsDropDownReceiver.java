@@ -820,7 +820,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     /** LogListener — appends a raw server / client line to the LOG window. */
     @Override
     public void onLog(String message) {
-        if (logView == null || message == null) {
+        if (message == null) {
             return;
         }
         // Timestamp (to the second) on every line; newest at the bottom.
@@ -830,7 +830,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         while (logBuffer.size() > MAX_LOG_LINES) {
             logBuffer.remove(0);
         }
-        renderLog();
+        // Render only when the window exists; while the panel is closed the
+        // line is still buffered so it shows up when the panel reopens.
+        if (logView != null) {
+            renderLog();
+        }
     }
 
     /**
