@@ -1,5 +1,7 @@
 package com.atakmap.plugins.aprsfeed;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -7,17 +9,22 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.atakmap.android.dropdown.DropDown;
 import com.atakmap.android.dropdown.DropDownReceiver;
 import com.atakmap.android.maps.MapView;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * APRS-IS operation panel.
@@ -55,6 +62,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
+    private Spinner btDeviceSpinner;
+    private Button btToggleButton;
+    private TextView btStatusView;
     private final java.util.ArrayList<String> logBuffer = new java.util.ArrayList<>();
     private View panelView;
     private boolean dropDownVisible;
@@ -73,10 +83,13 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         ensurePanel();
         loadFromPrefs();
+        refreshBtDevices();
         manager.setStatusListener(this);
         manager.setLogListener(this);
+        manager.setTncStatusListener(s -> onTncStatus(s));
         syncToggleButton();
         syncApfmBox();
+        syncBtToggleButton();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
@@ -171,6 +184,35 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         rangeHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         rangeHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(rangeHint, matchWrap());
+
+        // ------------------------------------------------------------------
+        // Bluetooth TNC (radio) source — e.g. VGC VR-N76 KISS TNC
+        // ------------------------------------------------------------------
+        TextView btTitle = new TextView(pluginContext);
+        btTitle.setText("蓝牙 TNC（电台）");
+        btTitle.setTextColor(0xFFFFB74D);
+        btTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        btTitle.setPadding(0, dp(8), 0, dp(2));
+        root.addView(btTitle, matchWrap());
+
+        root.addView(buildLabel("电台设备（蓝牙已配对）"), matchWrap());
+        btDeviceSpinner = new Spinner(pluginContext);
+        btDeviceSpinner.setPadding(0, dp(2), 0, dp(2));
+        root.addView(btDeviceSpinner, matchWrap());
+
+        btStatusView = new TextView(pluginContext);
+        btStatusView.setTextColor(0xFF80CBC4);
+        btStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        btStatusView.setPadding(0, dp(2), 0, dp(6));
+        root.addView(btStatusView, matchWrap());
+
+        btToggleButton = new Button(pluginContext);
+        btToggleButton.setText("连接电台");
+        btToggleButton.setTextColor(Color.WHITE);
+        btToggleButton.setBackgroundColor(0xFF00695C);
+        btToggleButton.setOnClickListener(v -> onBtToggleClicked());
+        root.addView(btToggleButton, matchWrap());
 
         // Status
         root.addView(buildLabel("Status"), matchWrap());
@@ -280,6 +322,106 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
     }
 
+    // ---------------------------------------------------------------------
+    // Bluetooth TNC (radio) — device picker + single connect/disconnect toggle
+    // ---------------------------------------------------------------------
+
+    /** Reloads the paired-device list into the spinner and restores the saved MAC. */
+    private void refreshBtDevices() {
+        if (btDeviceSpinner == null) {
+            return;
+        }
+        List<String> items = new ArrayList<>();
+        List<String> macs = new ArrayList<>();
+        String savedMac = AprsIsPrefs.getBtDeviceMac(pluginContext);
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter != null) {
+            try {
+                for (BluetoothDevice dev : adapter.getBondedDevices()) {
+                    String name = dev.getName();
+                    String mac = dev.getAddress();
+                    items.add((name != null && !name.isEmpty() ? name : "电台") + " (" + mac + ")");
+                    macs.add(mac);
+                }
+            } catch (SecurityException e) {
+                if (manager != null) {
+                    manager.log("需要“附近设备”蓝牙权限 — 请在系统设置授予 ATAK");
+                }
+            }
+        }
+        if (items.isEmpty()) {
+            items.add("未配对蓝牙设备 — 请先在系统蓝牙设置中配对电台");
+            macs.add("");
+        }
+        ArrayAdapter<String> listAdapter = new ArrayAdapter<>(pluginContext,
+                android.R.layout.simple_spinner_item, items);
+        listAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        btDeviceSpinner.setAdapter(listAdapter);
+        int savedPos = -1;
+        for (int i = 0; i < macs.size(); i++) {
+            if (!macs.get(i).isEmpty() && macs.get(i).equalsIgnoreCase(savedMac)) {
+                savedPos = i;
+                break;
+            }
+        }
+        if (savedPos >= 0) {
+            btDeviceSpinner.setSelection(savedPos);
+        }
+    }
+
+    /** Single toggle: press to connect, press again to disconnect. */
+    private void onBtToggleClicked() {
+        if (manager == null) {
+            return;
+        }
+        if (manager.isTncRunning()) {
+            manager.stopTnc();
+        } else {
+            int pos = btDeviceSpinner != null ? btDeviceSpinner.getSelectedItemPosition() : -1;
+            List<String> macs = bondedMacs();
+            if (pos < 0 || pos >= macs.size() || macs.get(pos).isEmpty()) {
+                toast("请先在系统蓝牙设置中配对电台");
+                return;
+            }
+            AprsIsPrefs.setBtDeviceMac(pluginContext, macs.get(pos));
+            manager.startTnc();
+        }
+        syncBtToggleButton();
+    }
+
+    /** Keeps the BT toggle label/colour in sync with the TNC connection state. */
+    private void syncBtToggleButton() {
+        if (btToggleButton == null) {
+            return;
+        }
+        boolean running = manager != null && manager.isTncRunning();
+        btToggleButton.setText(running ? "断开电台" : "连接电台");
+        btToggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF00695C);
+    }
+
+    /** Current bonded device MACs in spinner order (empty string = none). */
+    private List<String> bondedMacs() {
+        List<String> macs = new ArrayList<>();
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter != null) {
+            try {
+                for (BluetoothDevice dev : adapter.getBondedDevices()) {
+                    macs.add(dev.getAddress());
+                }
+            } catch (SecurityException ignored) {
+            }
+        }
+        return macs;
+    }
+
+    /** StatusListener for the Bluetooth TNC block. */
+    public void onTncStatus(String status) {
+        if (btStatusView != null && status != null) {
+            btStatusView.setText(status);
+        }
+        syncBtToggleButton();
+    }
+
     private void saveFromFields() {
         Context ctx = pluginContext;
         if (ctx == null) {
@@ -381,6 +523,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (!v && manager != null) {
             manager.setStatusListener(null);
             manager.setLogListener(null);
+            manager.setTncStatusListener(null);
         }
     }
 
@@ -401,6 +544,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (manager != null) {
             manager.setStatusListener(null);
             manager.setLogListener(null);
+            manager.setTncStatusListener(null);
         }
         panelView = null;
         serverField = null;
@@ -413,6 +557,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         statusView = null;
         toggleButton = null;
         logView = null;
+        btDeviceSpinner = null;
+        btToggleButton = null;
+        btStatusView = null;
         logBuffer.clear();
     }
 }

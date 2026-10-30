@@ -2,6 +2,12 @@ package android.view;
 
 /** Stub for compile-check only. */
 public class View {
+    public View() {
+    }
+
+    public View(android.content.Context context) {
+    }
+
     public interface OnClickListener {
         void onClick(View v);
     }
@@ -25,6 +31,9 @@ public class View {
     }
 
     public void setLayoutParams(ViewGroup.LayoutParams lp) {
+    }
+
+    public void setPadding(int left, int top, int right, int bottom) {
     }
 
     public int getWidth() {

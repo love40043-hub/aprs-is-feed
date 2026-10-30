@@ -219,49 +219,7 @@ public final class AprsIsClient {
     }
 
     private void handleLine(String line) {
-        com.atakmap.plugins.aprsfeed.ax25.AprsParser.AprsPosition pos =
-                AprsIsLineParser.parseLine(line);
-        if (pos == null) {
-            return;
-        }
-        // Show the source call exactly as received — keep non-standard SSID
-        // suffixes (e.g. -A, -77) instead of recombining base + parsed int SSID.
-        String sourceCall = (pos.rawCall != null && !pos.rawCall.isEmpty())
-                ? pos.rawCall
-                : (pos.callsign + (pos.ssid > 0 ? "-" + pos.ssid : ""));
-        if (!clientFilter.matches(sourceCall)) {
-            return;
-        }
-        if (Double.isNaN(pos.latitude) || Double.isNaN(pos.longitude)) {
-            return;
-        }
-        if (listener != null) {
-            listener.onPosition(new AprsParserPosition(sourceCall,
-                    pos.latitude, pos.longitude, pos.symbolTable, pos.symbol,
-                    pos.comment, extractPath(line)));
-        }
-    }
-
-    /**
-     * Extracts the full route segment from a raw TNC2 line
-     * ({@code SRC>DST,path1,path2:data}) — the part between {@code >} and {@code :},
-     * e.g. {@code APFM02,TCPIP*,qAC,T2NANJING} for
-     * {@code BD6KMQ-15>APFM02,TCPIP*,qAC,T2NANJING:...}.
-     *
-     * <p>The first element (DST) is kept on purpose: digipeaters like
-     * {@code APFM02} sit in the DST field, so path filters must match the whole
-     * route segment to catch them.</p>
-     */
-    private static String extractPath(String line) {
-        if (line == null) {
-            return "";
-        }
-        int gt = line.indexOf('>');
-        int colon = line.indexOf(':');
-        if (gt < 0 || colon <= gt) {
-            return "";
-        }
-        return line.substring(gt + 1, colon);
+        AprsFeedLineRouter.route(line, clientFilter, listener);
     }
 
     /** Emits a line to the LOG listener (truncated so a busy feed cannot flood the UI). */

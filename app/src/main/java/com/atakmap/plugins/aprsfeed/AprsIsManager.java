@@ -25,9 +25,11 @@ public final class AprsIsManager {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private AprsIsClient client;
+    private TncBluetoothClient tnc;
     private AprsIsMapDisplay display;
     private volatile boolean running;
     private volatile String lastStatus = "stopped";
+    private volatile String tncStatus = "TNC stopped";
 
     private final AprsIsClient.Listener clientListener = new AprsIsClient.Listener() {
         @Override
@@ -49,6 +51,32 @@ public final class AprsIsManager {
             lastStatus = connected ? "connected · " + detail : detail;
             Log.i(TAG, "state: " + lastStatus);
             publishStatus();
+        }
+
+        @Override
+        public void onLog(String message) {
+            appendLog(message);
+        }
+    };
+
+    /** Same pipeline for radio (TNC) positions — shared filter + map display. */
+    private final AprsIsClient.Listener tncListener = new AprsIsClient.Listener() {
+        @Override
+        public void onPosition(AprsIsClient.AprsParserPosition pos) {
+            if (hideApfm && pos.path != null
+                    && pos.path.toUpperCase(java.util.Locale.US).contains("APFMO")) {
+                return;
+            }
+            if (display != null) {
+                display.onPosition(pos);
+            }
+        }
+
+        @Override
+        public void onStateChanged(boolean connected, String detail) {
+            tncStatus = connected ? "TNC connected · " + detail : "TNC " + detail;
+            Log.i(TAG, "tnc state: " + tncStatus);
+            publishTncStatus();
         }
 
         @Override
@@ -147,13 +175,61 @@ public final class AprsIsManager {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Bluetooth TNC (radio) source
+    // ---------------------------------------------------------------------
+
+    public boolean isTncRunning() {
+        return tnc != null && tnc.isRunning();
+    }
+
+    public String getTncStatus() {
+        return tncStatus;
+    }
+
+    /** Start the Bluetooth KISS TNC reader using the stored device MAC + filter. */
+    public synchronized void startTnc() {
+        if (tnc != null && tnc.isRunning()) {
+            return;
+        }
+        try {
+            if (tnc == null) {
+                tnc = new TncBluetoothClient(tncListener);
+            }
+            String mac = AprsIsPrefs.getBtDeviceMac(context);
+            List<String> calls = AprsIsPrefs.getFilterCalls(context);
+            AprsIsFilter filter = new AprsIsFilter(calls);
+            tnc.configure(mac, filter);
+            tnc.start();
+            tncStatus = "TNC starting · " + mac;
+            appendLog(">>> BT TNC start · " + mac);
+            publishTncStatus();
+        } catch (Exception e) {
+            Log.e(TAG, "TNC start failed", e);
+            tncStatus = "TNC start failed: " + e.getMessage();
+            publishTncStatus();
+        }
+    }
+
+    /** Stop the Bluetooth TNC reader. */
+    public synchronized void stopTnc() {
+        if (tnc != null) {
+            tnc.stop();
+        }
+        tncStatus = "TNC stopped";
+        appendLog(">>> BT TNC stop");
+        publishTncStatus();
+    }
+
     public void dispose() {
         stop();
+        stopTnc();
         if (display != null) {
             display.dispose();
             display = null;
         }
         client = null;
+        tnc = null;
     }
 
     private void publishStatus() {
@@ -164,7 +240,16 @@ public final class AprsIsManager {
         });
     }
 
+    private void publishTncStatus() {
+        ui.post(() -> {
+            if (panelTncStatusListener != null) {
+                panelTncStatusListener.onStatus(tncStatus);
+            }
+        });
+    }
+
     private volatile StatusListener panelStatusListener;
+    private volatile StatusListener panelTncStatusListener;
     private volatile boolean hideApfm;
 
     public interface StatusListener {
@@ -176,6 +261,14 @@ public final class AprsIsManager {
         this.panelStatusListener = listener;
         if (listener != null) {
             listener.onStatus(lastStatus);
+        }
+    }
+
+    /** The drop-down panel subscribes here to reflect Bluetooth TNC status. */
+    public void setTncStatusListener(StatusListener listener) {
+        this.panelTncStatusListener = listener;
+        if (listener != null) {
+            listener.onStatus(tncStatus);
         }
     }
 
@@ -228,5 +321,10 @@ public final class AprsIsManager {
                 panelLogListener.onLog(message);
             }
         });
+    }
+
+    /** Public entry for non-client code (e.g. the panel) to append a LOG line. */
+    public void log(String message) {
+        appendLog(message);
     }
 }

@@ -26,6 +26,7 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_RANGE_KM = "aprsfeed_range_km";
     public static final String PREF_APRSIS_HIDE_APFM = "aprsfeed_hide_apfm";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
+    public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
     public static final String KEY_CAT_APRSIS = "aprsfeed_cat_aprsis";
 
@@ -181,6 +182,17 @@ public final class AprsIsPrefs {
     public static void setRangeKm(Context context, String km) {
         getPrefs(context).edit().putString(PREF_APRSIS_RANGE_KM,
                 km != null ? km.trim() : "").apply();
+    }
+
+    /** Bluetooth TNC radio MAC address (e.g. the VGC VR-N76). Empty = not configured. */
+    public static String getBtDeviceMac(Context context) {
+        String s = getPrefs(context).getString(PREF_APRSIS_BT_MAC, "");
+        return s != null ? s.trim() : "";
+    }
+
+    public static void setBtDeviceMac(Context context, String mac) {
+        getPrefs(context).edit().putString(PREF_APRSIS_BT_MAC,
+                mac != null ? mac.trim() : "").apply();
     }
 
     /**
