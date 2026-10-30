@@ -70,6 +70,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private Button btToggleButton;
     private TextView btStatusView;
     private Button pttButton;
+    /** The main panel's single scroll area (the whole panel scrolls together,
+     * LOG included — the LOG window must follow the screen when scrolling). */
+    private ScrollView panelScroll;
     private final java.util.ArrayList<String> logBuffer = new java.util.ArrayList<>();
     private View panelView;
     private boolean dropDownVisible;
@@ -162,29 +165,34 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(buildLabel("服务器（域名或 IP）"), matchWrap());
         serverField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_URI);
+        autoSave(serverField, AprsIsPrefs::setServer);
         root.addView(serverField, matchWrap());
 
         // Port
         root.addView(buildLabel("端口"), matchWrap());
         portField = buildEditText("", InputType.TYPE_CLASS_NUMBER);
+        autoSave(portField, AprsIsPrefs::setPort);
         root.addView(portField, matchWrap());
 
         // Login callsign
         root.addView(buildLabel("登录呼号（APRS-IS 用户）"), matchWrap());
         loginField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        autoSave(loginField, AprsIsPrefs::setLoginCall);
         root.addView(loginField, matchWrap());
 
         // Passcode
         root.addView(buildLabel("验证码（留空 = 只读 pass -1）"), matchWrap());
         passcodeField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        autoSave(passcodeField, AprsIsPrefs::setPasscode);
         root.addView(passcodeField, matchWrap());
 
         // Filter calls
         root.addView(buildLabel("显示呼号（逗号分隔）"), matchWrap());
         filterField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        autoSave(filterField, AprsIsPrefs::setFilterCalls);
         root.addView(filterField, matchWrap());
 
         TextView filterHint = new TextView(pluginContext);
@@ -253,6 +261,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
         rangeField = buildEditText(AprsIsPrefs.DEFAULT_RANGE_KM,
                 InputType.TYPE_CLASS_NUMBER);
+        autoSave(rangeField, AprsIsPrefs::setRangeKm);
         root.addView(rangeField, matchWrap());
 
         TextView rangeHint = new TextView(pluginContext);
@@ -288,6 +297,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         upper.addView(body, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
+        panelScroll = upper;
         root.addView(upper, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -414,7 +424,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         body.addView(pttButton, matchWrap());
 
         // Server status: fixed outside the scroll area so it is always visible
-        // right above the LOG window.
+        // right above the scrollable content (LOG included).
         root.addView(buildLabel("Status"), matchWrap());
         statusView = new TextView(pluginContext);
         statusView.setTextColor(STATUS_COLOR);
@@ -423,27 +433,16 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         statusView.setText("stopped");
         root.addView(statusView, matchWrap());
 
-        // LOG window (raw server lines + connection events), fixed compact
-        // height at the bottom; content scrolls when it overflows.
-        root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
-        ScrollView logScroll = new ScrollView(pluginContext);
-        logScroll.setFillViewport(false); // do not stretch 1-line content over
-        // the whole viewport (that made the LOG area look full of blank space)
+        // LOG window — INSIDE the panel's scroll area (plain TextView, no
+        // nested ScrollView) so it follows the screen when the user scrolls
+        // the panel. Newest line on top; auto-scrolled into view on update.
+        body.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
         logView = new TextView(pluginContext);
         logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         logView.setTextColor(0xFF90A4AE);
         logView.setTypeface(android.graphics.Typeface.MONOSPACE);
         logView.setPadding(dp(4), dp(2), dp(4), dp(2));
-        logScroll.addView(logView, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT));
-        logScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
-        // Fixed compact height. Do NOT pass matchWrap() here: addView replaces
-        // the child's LayoutParams, and WRAP_CONTENT would make the LOG grow
-        // with its content and push the rest of the panel off screen.
-        root.addView(logScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
+        body.addView(logView, matchWrap());
 
         panelView = root;
     }
@@ -714,7 +713,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (logView == null || message == null) {
             return;
         }
-        logBuffer.add(message);
+        // Timestamp (to the second) on every line, newest first.
+        String ts = new java.text.SimpleDateFormat("HH:mm:ss",
+                java.util.Locale.US).format(new java.util.Date());
+        logBuffer.add(ts + " " + message);
         while (logBuffer.size() > MAX_LOG_LINES) {
             logBuffer.remove(0);
         }
@@ -723,6 +725,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             sb.append(logBuffer.get(i)).append('\n');
         }
         logView.setText(sb.toString());
+        // Keep the newest line visible: scroll the panel to the top of the LOG
+        // view (it lives inside the shared scroll area).
+        if (panelScroll != null) {
+            panelScroll.post(() -> panelScroll.scrollTo(0,
+                    Math.max(0, logView.getTop())));
+        }
     }
 
     private TextView buildLabel(String text) {
@@ -744,6 +752,30 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         field.setBackgroundColor(EDIT_BG);
         field.setPadding(dp(8), dp(6), dp(8), dp(6));
         return field;
+    }
+
+    /**
+     * Auto-save a settings field on every keystroke, so values survive even
+     * when the user closes the panel (or exits ATAK) without tapping 返回.
+     */
+    private void autoSave(EditText field,
+                          java.util.function.BiConsumer<Context, String> saver) {
+        field.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable e) {
+                if (pluginContext != null) {
+                    saver.accept(pluginContext, e.toString());
+                }
+            }
+        });
     }
 
     private LinearLayout.LayoutParams matchWrap() {
