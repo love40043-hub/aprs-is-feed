@@ -599,6 +599,13 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         if (manager.isTncRunning()) {
             manager.stopTnc();
+            // The voice gateway holds a SECOND Bluetooth RFCOMM link (audio
+            // channel) to the radio — if it is left running the radio stays
+            // connected even though the TNC link was dropped. Close it too.
+            if (manager.isVoiceRunning()) {
+                manager.stopVoice();
+                toast("语音网关已一并关闭");
+            }
         } else {
             int pos = btDeviceSpinner != null ? btDeviceSpinner.getSelectedItemPosition() : -1;
             List<String> macs = bondedMacs();
