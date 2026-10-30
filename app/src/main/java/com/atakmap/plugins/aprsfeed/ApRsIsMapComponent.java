@@ -47,6 +47,7 @@ public final class ApRsIsMapComponent extends DropDownMapComponent {
         filter.addAction(AprsIsDropDownReceiver.SHOW_APRSIS);
         registerDropDownReceiver(aprsIsDropDownReceiver, filter);
 
+        resetSettingsIfFreshInstall();
         scheduleIconsetImport();
         Log.i(TAG, "APRS-IS Feed plugin initialized");
     }
@@ -68,9 +69,30 @@ public final class ApRsIsMapComponent extends DropDownMapComponent {
         }
     }
 
+    /**
+     * Detects a fresh install or upgrade through the APK's install timestamp and
+     * resets the plugin settings to defaults, so every installation starts
+     * clean, while a plain ATAK restart (timestamp unchanged) keeps the saved
+     * settings. Settings themselves live under ATAK's data dir so they survive
+     * plugin uninstall/reinstall; this marker makes the wipe happen on purpose.
+     */
+    private void resetSettingsIfFreshInstall() {
+        try {
+            android.content.pm.PackageInfo pi = pluginContext.getPackageManager()
+                    .getPackageInfo(pluginContext.getPackageName(), 0);
+            long now = pi.lastUpdateTime;
+            if (now != AprsIsPrefs.lastInstallMarked()) {
+                AprsIsPrefs.resetAll();
+                AprsIsPrefs.markInstall(now);
+                Log.i(TAG, "fresh plugin install detected — settings reset to defaults");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "install-timestamp check failed: " + e.getMessage());
+        }
+    }
+
     /** Auto-import the bundled APRS iconset package (standard APRS symbols). */
-    private void scheduleIconsetImport() {
-        iconsetHandler = new Handler(Looper.getMainLooper());
+    private void scheduleIconsetImport() {        iconsetHandler = new Handler(Looper.getMainLooper());
         iconsetRunnable = new Runnable() {
             @Override
             public void run() {

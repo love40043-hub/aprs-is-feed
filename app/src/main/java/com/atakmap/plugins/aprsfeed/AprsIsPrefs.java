@@ -45,15 +45,16 @@ public final class AprsIsPrefs {
     private static final String PRIVATE_PREFS = "aprsfeed_prefs";
 
     /**
-     * The plugin's own Context. Settings live under the PLUGIN package's data
-     * directory: they survive quitting/restarting ATAK and APK upgrades, but a
-     * real uninstall wipes the plugin data dir, so a fresh reinstall starts from
-     * defaults (this is the desired behaviour). Falls back to the caller's
-     * application context when not set.
+     * ATAK's own Context (from the MapView). Settings live under the ATAK data
+     * dir — the plugin runs inside the ATAK process with ATAK's uid, so the
+     * plugin package's own data dir is not writable here (that broke saving).
+     * A fresh install/upgrade is detected via the APK install timestamp and
+     * resets the settings to defaults on purpose (see ApRsIsMapComponent).
+     * Falls back to the caller's application context when not set.
      */
     private static volatile Context atakContext;
 
-    /** Bind the storage context (call once per open; plugin context). */
+    /** Bind the storage context to ATAK's MapView context (call once per open). */
     public static void init(Context atak) {
         if (atak != null) {
             atakContext = atak.getApplicationContext() != null
@@ -61,7 +62,7 @@ public final class AprsIsPrefs {
         }
     }
 
-    /** Resolve the storage context: plugin context preferred, else app context. */
+    /** Resolve the storage context: ATAK main context preferred, else app context. */
     private static Context ctxOf(Context context) {
         if (atakContext != null) {
             return atakContext;
@@ -103,9 +104,82 @@ public final class AprsIsPrefs {
         return c.getSharedPreferences(PRIVATE_PREFS, 0); // MODE_PRIVATE
     }
 
+    /** Key holding the last-seen APK install timestamp (install-reset marker). */
+    public static final String KEY_LAST_INSTALL = "aprsfeed_last_install_ms";
+
+    /**
+     * Records the APK install timestamp that the current settings belong to.
+     * Called on plugin start; when the timestamp differs from the stored one
+     * the settings are reset to defaults (fresh install / upgrade).
+     */
+    public static void markInstall(long installMs) {
+        SharedPreferences d = def(null);
+        if (d != null) {
+            try {
+                d.edit().putLong(KEY_LAST_INSTALL, installMs).commit();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Last recorded install timestamp (0 = never recorded). */
+    public static long lastInstallMarked() {
+        SharedPreferences d = def(null);
+        if (d == null) {
+            return 0L;
+        }
+        try {
+            return d.getLong(KEY_LAST_INSTALL, 0L);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** Removes every aprsfeed_ pref (both stores) so the panel falls back to
+     *  defaults on next open. Used when a fresh APK install is detected. */
+    public static void resetAll() {
+        SharedPreferences d = def(null);
+        if (d != null) {
+            try {
+                java.util.ArrayList<String> rm = new java.util.ArrayList<>();
+                for (java.util.Map.Entry<String, ?> e : d.getAll().entrySet()) {
+                    if (e.getKey().startsWith("aprsfeed_")) {
+                        rm.add(e.getKey());
+                    }
+                }
+                if (!rm.isEmpty()) {
+                    android.content.SharedPreferences.Editor ed = d.edit();
+                    for (String k : rm) {
+                        ed.remove(k);
+                    }
+                    ed.commit();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        SharedPreferences p = priv(null);
+        if (p != null) {
+            try {
+                java.util.ArrayList<String> rm = new java.util.ArrayList<>();
+                for (java.util.Map.Entry<String, ?> e : p.getAll().entrySet()) {
+                    if (e.getKey().startsWith("aprsfeed_")) {
+                        rm.add(e.getKey());
+                    }
+                }
+                if (!rm.isEmpty()) {
+                    android.content.SharedPreferences.Editor ed = p.edit();
+                    for (String k : rm) {
+                        ed.remove(k);
+                    }
+                    ed.commit();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** Read: default prefs first, private file as fallback. */
-    private static String get(Context context, String key, String def) {
-        SharedPreferences d = def(context);
+    private static String get(Context context, String key, String def) {        SharedPreferences d = def(context);
         if (d != null) {
             String v = d.getString(key, null);
             if (v != null) {
