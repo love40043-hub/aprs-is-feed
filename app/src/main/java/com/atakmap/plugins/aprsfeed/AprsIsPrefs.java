@@ -2,7 +2,6 @@ package com.atakmap.plugins.aprsfeed;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.preference.PreferenceManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -287,7 +286,11 @@ public final class AprsIsPrefs {
         if (ctx == null) {
             ctx = context;
         }
-        return PreferenceManager.getDefaultSharedPreferences(ctx);
+        // Dedicated private file — NOT ATAK's default SharedPreferences: ATAK
+        // rebuilds its default prefs on every start from packaged/ synced
+        // config, which wiped plugin values on restart. A private file
+        // survives ATAK restarts and reconfigure.
+        return ctx.getSharedPreferences("aprsfeed_prefs", 0); // MODE_PRIVATE
     }
 
     /** Raw stored value for a key (no fallback resolution) — used to detect user-set fields. */
