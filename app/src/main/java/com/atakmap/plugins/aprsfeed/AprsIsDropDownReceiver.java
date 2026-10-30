@@ -73,6 +73,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     /** The main panel's single scroll area (the whole panel scrolls together,
      * LOG included — the LOG window must follow the screen when scrolling). */
     private ScrollView panelScroll;
+    /** Fixed-size LOG window (internal vertical scroll). */
+    private ScrollView logScroll;
     private final java.util.ArrayList<String> logBuffer = new java.util.ArrayList<>();
     private View panelView;
     private boolean dropDownVisible;
@@ -154,12 +156,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         root.addView(title, matchWrap());
 
-        Button backButton = new Button(pluginContext);
-        backButton.setText("返回");
-        backButton.setTextColor(Color.WHITE);
-        backButton.setBackgroundColor(0xFF37474F);
-        backButton.setOnClickListener(v -> backToMain());
-        root.addView(backButton, matchWrap());
+        Button okButton = new Button(pluginContext);
+        okButton.setText("确定");
+        okButton.setTextColor(Color.WHITE);
+        okButton.setBackgroundColor(0xFF00695C);
+        okButton.setOnClickListener(v -> backToMain());
+        root.addView(okButton, matchWrap());
 
         // Server
         root.addView(buildLabel("服务器（域名或 IP）"), matchWrap());
@@ -362,6 +364,15 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         btToggleButton.setOnClickListener(v -> onBtToggleClicked());
         body.addView(btToggleButton, matchWrap());
 
+        // Network status — right below the radio-connect button (user request).
+        body.addView(buildLabel("Status"), matchWrap());
+        statusView = new TextView(pluginContext);
+        statusView.setTextColor(STATUS_COLOR);
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        statusView.setPadding(0, dp(2), 0, dp(4));
+        statusView.setText("stopped");
+        body.addView(statusView, matchWrap());
+
         // Buttons row: single Start/Stop toggle + Clear Map
         LinearLayout buttons = new LinearLayout(pluginContext);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
@@ -423,26 +434,25 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         body.addView(pttButton, matchWrap());
 
-        // Server status: fixed outside the scroll area so it is always visible
-        // right above the scrollable content (LOG included).
-        root.addView(buildLabel("Status"), matchWrap());
-        statusView = new TextView(pluginContext);
-        statusView.setTextColor(STATUS_COLOR);
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        statusView.setPadding(0, dp(2), 0, dp(4));
-        statusView.setText("stopped");
-        root.addView(statusView, matchWrap());
-
-        // LOG window — INSIDE the panel's scroll area (plain TextView, no
-        // nested ScrollView) so it follows the screen when the user scrolls
-        // the panel. Newest line on top; auto-scrolled into view on update.
-        body.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
+        // LOG window — a FIXED-SIZE window (below the PTT button, at the very
+        // bottom of the panel) with its own internal vertical scroll. Content
+        // is newest-at-the-bottom and auto-scrolls down; it does NOT push the
+        // controls above it (they live in the upper scroll area).
+        root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
+        logScroll = new ScrollView(pluginContext);
+        logScroll.setFillViewport(false);
         logView = new TextView(pluginContext);
         logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         logView.setTextColor(0xFF90A4AE);
         logView.setTypeface(android.graphics.Typeface.MONOSPACE);
         logView.setPadding(dp(4), dp(2), dp(4), dp(2));
-        body.addView(logView, matchWrap());
+        logScroll.addView(logView, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        // Fixed height — never WRAP_CONTENT, so the LOG can't push the rest
+        // of the panel off screen.
+        root.addView(logScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
 
         panelView = root;
     }
@@ -713,7 +723,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (logView == null || message == null) {
             return;
         }
-        // Timestamp (to the second) on every line, newest first.
+        // Timestamp (to the second) on every line; newest at the bottom.
         String ts = new java.text.SimpleDateFormat("HH:mm:ss",
                 java.util.Locale.US).format(new java.util.Date());
         logBuffer.add(ts + " " + message);
@@ -721,15 +731,13 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             logBuffer.remove(0);
         }
         StringBuilder sb = new StringBuilder();
-        for (int i = logBuffer.size() - 1; i >= 0; i--) {
-            sb.append(logBuffer.get(i)).append('\n');
+        for (String line : logBuffer) {
+            sb.append(line).append('\n');
         }
         logView.setText(sb.toString());
-        // Keep the newest line visible: scroll the panel to the top of the LOG
-        // view (it lives inside the shared scroll area).
-        if (panelScroll != null) {
-            panelScroll.post(() -> panelScroll.scrollTo(0,
-                    Math.max(0, logView.getTop())));
+        // Auto-scroll the fixed LOG window to the bottom (newest line).
+        if (logScroll != null) {
+            logScroll.post(() -> logScroll.scrollTo(0, Integer.MAX_VALUE));
         }
     }
 
