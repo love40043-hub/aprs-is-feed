@@ -219,7 +219,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         // Master receive switch: connect but consume no server data when OFF.
         // Placed directly ABOVE the 屏蔽 FMO option (user request).
         receiveBox = new CheckBox(pluginContext);
-        receiveBox.setText("读取服务器数据（连上后接收电台数据）");
+        receiveBox.setText("读取服务器数据（连接服务器后接收网络数据，不会 IS-RF）");
         receiveBox.setTextColor(0xFFCCCCCC);
         receiveBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         receiveBox.setPadding(0, dp(2), 0, dp(2));
