@@ -26,6 +26,8 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_RANGE_KM = "aprsfeed_range_km";
     public static final String PREF_APRSIS_HIDE_APFM = "aprsfeed_hide_apfm";
     public static final String PREF_APRSIS_UPLINK = "aprsfeed_uplink";
+    /** Voice gateway (Bluetooth audio channel + PTT button) master switch. */
+    public static final String PREF_APRSIS_VOICE = "aprsfeed_voice";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -154,6 +156,19 @@ public final class AprsIsPrefs {
 
     public static void setUplinkEnabled(Context context, boolean on) {
         getPrefs(context).edit().putBoolean(PREF_APRSIS_UPLINK, on).apply();
+    }
+
+    /**
+     * Voice gateway switch: when enabled, the plugin opens the Bluetooth audio
+     * channel (SBC voice both ways) and shows the bottom-left PTT button.
+     * Default OFF.
+     */
+    public static boolean getVoiceEnabled(Context context) {
+        return getPrefs(context).getBoolean(PREF_APRSIS_VOICE, false);
+    }
+
+    public static void setVoiceEnabled(Context context, boolean on) {
+        getPrefs(context).edit().putBoolean(PREF_APRSIS_VOICE, on).apply();
     }
 
     // ---------------------------------------------------------------------

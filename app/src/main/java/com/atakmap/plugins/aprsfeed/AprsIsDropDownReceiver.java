@@ -60,6 +60,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText rangeField;
     private CheckBox hideApfmBox;
     private CheckBox uplinkBox;
+    private CheckBox voiceBox;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -92,6 +93,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncToggleButton();
         syncApfmBox();
         syncUplinkBox();
+        syncVoiceBox();
         syncBtToggleButton();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
@@ -218,6 +220,27 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         uplinkHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         uplinkHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(uplinkHint, matchWrap());
+
+        // Voice gateway: Bluetooth audio channel (SBC) + bottom-left PTT button
+        voiceBox = new CheckBox(pluginContext);
+        voiceBox.setText("语音网关（蓝牙语音双向 + 左下角 PTT）");
+        voiceBox.setTextColor(0xFFCCCCCC);
+        voiceBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        voiceBox.setPadding(0, dp(2), 0, dp(2));
+        voiceBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setVoiceEnabled(checked);
+            }
+        });
+        root.addView(voiceBox, matchWrap());
+
+        TextView voiceHint = new TextView(pluginContext);
+        voiceHint.setText("开启后：电台语音经蓝牙 → 手机喇叭；按住左下角 PTT，"
+                + "手机麦克风 → 电台发射。需要蓝牙与录音权限。");
+        voiceHint.setTextColor(0xFF78909C);
+        voiceHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        voiceHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(voiceHint, matchWrap());
 
         // Range filter (km, centred on the current map view)
         root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
@@ -431,6 +454,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         uplinkBox.setOnCheckedChangeListener((b, c) -> {
             if (manager != null) {
                 manager.setUplinkEnabled(c);
+            }
+        });
+    }
+
+    /** Syncs the 语音网关 checkbox with the manager state without re-triggering it. */
+    private void syncVoiceBox() {
+        if (voiceBox == null) {
+            return;
+        }
+        boolean checked = manager != null && manager.isVoiceRunning();
+        if (voiceBox.isChecked() == checked) {
+            return;
+        }
+        voiceBox.setOnCheckedChangeListener(null);
+        voiceBox.setChecked(checked);
+        voiceBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setVoiceEnabled(c);
             }
         });
     }

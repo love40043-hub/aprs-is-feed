@@ -244,6 +244,7 @@ public final class AprsIsManager {
     public void dispose() {
         stop();
         stopTnc();
+        stopVoice();
         if (display != null) {
             display.dispose();
             display = null;
@@ -351,6 +352,113 @@ public final class AprsIsManager {
         }
         appendLog("网关：网络未连接，跳过 — " + line);
         return false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Voice gateway: Bluetooth audio channel (SBC both ways) + PTT button
+    // ---------------------------------------------------------------------
+
+    private BluetoothAudioClient audioClient;
+    private VoiceGateway voice;
+    private PttOverlay pttOverlay;
+    private volatile boolean voiceEnabled;
+
+    /** Listener wired to the audio client; every event also lands in the LOG. */
+    private final BluetoothAudioClient.Listener audioListener = new BluetoothAudioClient.Listener() {
+        @Override
+        public void onStateChanged(boolean connected, String status) {
+            String s = connected ? "语音通道已连接 · " + status : "语音通道: " + status;
+            Log.i(TAG, s);
+            appendLog(s);
+        }
+
+        @Override
+        public void onLog(String line) {
+            appendLog(line);
+        }
+
+        @Override
+        public void onAudioFrame(int cmd, byte[] payload) {
+            if (voice != null) {
+                voice.onAudioFrame(cmd, payload);
+            }
+        }
+    };
+
+    /** True when the voice gateway (audio channel + PTT) is active. */
+    public boolean isVoiceRunning() {
+        return audioClient != null && audioClient.isRunning();
+    }
+
+    /**
+     * Start the voice gateway: open the Bluetooth audio channel to the radio
+     * and show the PTT button. Requires the "Nearby devices" (Bluetooth) and
+     * "Record audio" runtime permissions.
+     */
+    public synchronized void startVoice() {
+        if (audioClient != null && audioClient.isRunning()) {
+            return;
+        }
+        try {
+            if (!com.atakmap.app.Permissions.checkPermission(context,
+                    android.Manifest.permission.BLUETOOTH_CONNECT)) {
+                appendLog("语音网关: 缺少蓝牙权限 — 请在系统设置 → 应用 → ATAK 授予“附近设备”后重试");
+                return;
+            }
+            if (!com.atakmap.app.Permissions.checkPermission(context,
+                    android.Manifest.permission.RECORD_AUDIO)) {
+                appendLog("语音网关: 缺少录音权限 — 请在系统设置 → 应用 → ATAK 授予“麦克风”后重试");
+                return;
+            }
+        } catch (Exception ignored) {
+            // Older ATAK / older Android: runtime permission not gated.
+        }
+        if (audioClient == null) {
+            audioClient = new BluetoothAudioClient(audioListener);
+        }
+        String mac = AprsIsPrefs.getBtDeviceMac(context);
+        audioClient.configure(mac);
+        if (voice == null) {
+            voice = new VoiceGateway(audioClient, this::appendLog);
+        }
+        voice.start();
+        audioClient.start();
+        if (pttOverlay == null) {
+            pttOverlay = new PttOverlay(mapView, voice);
+        }
+        pttOverlay.setVisible(true);
+        appendLog(">>> 语音网关（蓝牙语音 + PTT）: 开");
+        Log.i(TAG, "voice gateway started");
+    }
+
+    /** Stop the voice gateway: close the audio channel and hide the PTT button. */
+    public synchronized void stopVoice() {
+        if (voice != null) {
+            voice.stop();
+        }
+        if (audioClient != null) {
+            audioClient.stop();
+        }
+        if (pttOverlay != null) {
+            pttOverlay.setVisible(false);
+        }
+        appendLog(">>> 语音网关（蓝牙语音 + PTT）: 关");
+        Log.i(TAG, "voice gateway stopped");
+    }
+
+    /**
+     * Toggle the voice gateway from the 设置 panel. Persists the switch and
+     * starts/stops the audio channel + PTT button accordingly.
+     */
+    public void setVoiceEnabled(boolean on) {
+        voiceEnabled = on;
+        AprsIsPrefs.setVoiceEnabled(context, on);
+        if (on) {
+            startVoice();
+        } else {
+            stopVoice();
+        }
+        Log.i(TAG, "voiceEnabled=" + on);
     }
 
     // ---------------------------------------------------------------------
