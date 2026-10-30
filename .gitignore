@@ -57,3 +57,7 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# local compile scratch (JVM smoke builds)
+build_tmp/
+
