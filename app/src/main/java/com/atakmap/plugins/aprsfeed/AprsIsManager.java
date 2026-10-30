@@ -50,6 +50,9 @@ public final class AprsIsManager {
         public void onStateChanged(boolean connected, String detail) {
             lastStatus = connected ? "connected · " + detail : detail;
             Log.i(TAG, "state: " + lastStatus);
+            // Mirror network state into the shared LOG too, so the state is
+            // visible even when the status line is scrolled out of view.
+            appendLog("网络: " + lastStatus);
             if (connected && !receiveEnabled) {
                 appendLog("已连接服务器，但“读取服务器数据”未勾选 — 不接收数据；在设置中勾选后立即生效");
             }
