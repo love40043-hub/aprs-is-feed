@@ -381,13 +381,13 @@ public final class AprsIsManager {
 
     /**
      * Rewrites a decoded TNC2 line with the standard IGate upload path:
-     * {@code SRC>DST,DIGI1,DIGI2:INFO} becomes {@code SRC>DST:INFO} — the
-     * digipeater path is dropped (no pass-through) and NO callsign or {@code *}
-     * is injected by the client. The APRS-IS server adds the qAR/qAS marker
-     * and the IGate callsign automatically (e.g. {@code ...:INFO} shows up as
-     * {@code SRC>DST,qAS,<LOGIN>*:INFO} on aprs.fi). Returns {@code null}
-     * (skip, do NOT pass through) when the line is malformed or no login
-     * callsign is configured.
+     * {@code SRC>DST,DIGI1,DIGI2:INFO} stays {@code SRC>DST,DIGI1,DIGI2:INFO}
+     * — the digipeater path received from RF is kept as-is (e.g.
+     * {@code WIDE1-1,WIDE2-1}), matching a normal IGate; NO client callsign or
+     * {@code *} is injected. The APRS-IS server appends the qAR/qAO marker and
+     * the gateway callsign automatically. Returns {@code null} (skip, do NOT
+     * pass through) when the line is malformed or no login callsign is
+     * configured.
      */
     private static String rewriteForIgate(String line, String loginCall) {
         if (line == null || line.isEmpty()) {
@@ -410,11 +410,19 @@ public final class AprsIsManager {
         String src = header.substring(0, gt);
         String rest = header.substring(gt + 1);
         int comma = rest.indexOf(',');
-        String dst = comma > 0 ? rest.substring(0, comma) : rest;
+        String dst;
+        String path = "";
+        if (comma > 0) {
+            dst = rest.substring(0, comma);
+            path = rest.substring(comma + 1);
+        } else {
+            dst = rest;
+        }
         if (dst.isEmpty()) {
             return null;
         }
-        return src + ">" + dst + info;
+        return path.isEmpty() ? src + ">" + dst + info
+                : src + ">" + dst + "," + path + info;
     }
 
     // ---------------------------------------------------------------------
