@@ -59,6 +59,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText filterField;
     private EditText rangeField;
     private CheckBox hideApfmBox;
+    private CheckBox uplinkBox;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -90,6 +91,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         manager.setTncStatusListener(s -> onTncStatus(s));
         syncToggleButton();
         syncApfmBox();
+        syncUplinkBox();
         syncBtToggleButton();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
@@ -195,6 +197,27 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         root.addView(hideApfmBox, matchWrap());
+
+        // RF→IS gateway: forward radio frames to the APRS-IS server
+        uplinkBox = new CheckBox(pluginContext);
+        uplinkBox.setText("网关（电台收到 → 转发服务器）");
+        uplinkBox.setTextColor(0xFFCCCCCC);
+        uplinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        uplinkBox.setPadding(0, dp(2), 0, dp(2));
+        uplinkBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setUplinkEnabled(checked);
+            }
+        });
+        root.addView(uplinkBox, matchWrap());
+
+        TextView uplinkHint = new TextView(pluginContext);
+        uplinkHint.setText("开启后，蓝牙电台收到的信号经网络连接转发到服务器。"
+                + "需同时启动网络和电台（单向，不回传电台）");
+        uplinkHint.setTextColor(0xFF78909C);
+        uplinkHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        uplinkHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(uplinkHint, matchWrap());
 
         // Range filter (km, centred on the current map view)
         root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
@@ -390,6 +413,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         hideApfmBox.setOnCheckedChangeListener((b, c) -> {
             if (manager != null) {
                 manager.setHideApfm(c);
+            }
+        });
+    }
+
+    /** Syncs the 网关 checkbox with the manager state without re-triggering it. */
+    private void syncUplinkBox() {
+        if (uplinkBox == null) {
+            return;
+        }
+        boolean checked = manager != null && manager.isUplinkEnabled();
+        if (uplinkBox.isChecked() == checked) {
+            return;
+        }
+        uplinkBox.setOnCheckedChangeListener(null);
+        uplinkBox.setChecked(checked);
+        uplinkBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setUplinkEnabled(c);
             }
         });
     }
@@ -621,6 +662,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         panelView = null;
         settingsView = null;
         serverField = null;
+        uplinkBox = null;
         portField = null;
         loginField = null;
         passcodeField = null;

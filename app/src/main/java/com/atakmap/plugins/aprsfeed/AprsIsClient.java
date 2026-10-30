@@ -77,6 +77,7 @@ public final class AprsIsClient {
     private final Listener listener;
     private Thread thread;
     private volatile boolean connected;
+    private volatile OutputStream out;
 
     public AprsIsClient(Listener listener) {
         this.listener = listener;
@@ -158,7 +159,7 @@ public final class AprsIsClient {
         Socket socket = null;
         try {
             socket = openSocket();
-            OutputStream out = socket.getOutputStream();
+            out = socket.getOutputStream();
             BufferedReader in = new BufferedReader(new InputStreamReader(
                     socket.getInputStream(), StandardCharsets.ISO_8859_1));
             connected = true;
@@ -206,6 +207,7 @@ public final class AprsIsClient {
             return false;
         } finally {
             connected = false;
+            out = null;
             try {
                 if (socket != null) {
                     socket.close();
@@ -220,6 +222,31 @@ public final class AprsIsClient {
 
     private void handleLine(String line) {
         AprsFeedLineRouter.route(line, clientFilter, listener);
+    }
+
+    /**
+     * Uplinks a raw TNC2 line (e.g. an APRS frame decoded from the radio TNC) to
+     * the APRS-IS server on the current connection. Thread-safe no-op while
+     * disconnected. Returns true when the line was handed to the socket.
+     */
+    public boolean sendLine(String line) {
+        OutputStream o = out;
+        if (!connected || o == null || line == null || line.isEmpty()) {
+            return false;
+        }
+        try {
+            byte[] data = line.getBytes(StandardCharsets.ISO_8859_1);
+            synchronized (o) {
+                o.write(data);
+                o.write('\r');
+                o.write('\n');
+                o.flush();
+            }
+            return true;
+        } catch (IOException e) {
+            Log.w(TAG, "uplink write failed: " + e.getMessage());
+            return false;
+        }
     }
 
     /** Emits a line to the LOG listener (truncated so a busy feed cannot flood the UI). */

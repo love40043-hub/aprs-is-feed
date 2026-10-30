@@ -41,8 +41,15 @@ public final class TncBluetoothClient {
     private volatile String deviceMac = "";
     private volatile AprsIsFilter clientFilter = new AprsIsFilter(
             java.util.Collections.emptyList());
+    private volatile UplinkSender uplink;
     private Thread thread;
     private volatile boolean connected;
+
+    /** Uplink hook: a decoded radio frame is offered for RF→IS forwarding. */
+    public interface UplinkSender {
+        /** Return true when the line was forwarded (or deliberately skipped). */
+        boolean send(String line);
+    }
 
     public TncBluetoothClient(AprsIsClient.Listener listener) {
         this.listener = listener;
@@ -53,6 +60,11 @@ public final class TncBluetoothClient {
         this.deviceMac = deviceMac != null ? deviceMac.trim() : "";
         this.clientFilter = clientFilter != null ? clientFilter
                 : new AprsIsFilter(java.util.Collections.emptyList());
+    }
+
+    /** Install (or clear) the RF→IS uplink callback; called on the reader thread. */
+    public void setUplink(UplinkSender uplink) {
+        this.uplink = uplink;
     }
 
     public boolean isRunning() {
@@ -193,6 +205,10 @@ public final class TncBluetoothClient {
             return;
         }
         AprsFeedLineRouter.route(line, clientFilter, listener);
+        UplinkSender u = uplink;
+        if (u != null) {
+            u.send(line);
+        }
         fireLog(line);
     }
 

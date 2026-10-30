@@ -93,6 +93,7 @@ public final class AprsIsManager {
         this.mapView = mapView;
         this.display = new AprsIsMapDisplay(mapView, context);
         this.hideApfm = AprsIsPrefs.getHideApfm(context);
+        this.uplinkEnabled = AprsIsPrefs.getUplinkEnabled(context);
     }
 
     /** True when the manager is running (user pressed Start). */
@@ -217,6 +218,7 @@ public final class AprsIsManager {
             List<String> calls = AprsIsPrefs.getFilterCalls(context);
             AprsIsFilter filter = new AprsIsFilter(calls);
             tnc.configure(mac, filter);
+            tnc.setUplink(this::forwardUplink);
             tnc.start();
             tncStatus = "TNC starting · " + mac;
             appendLog(">>> BT TNC start · " + mac);
@@ -269,6 +271,7 @@ public final class AprsIsManager {
     private volatile StatusListener panelStatusListener;
     private volatile StatusListener panelTncStatusListener;
     private volatile boolean hideApfm;
+    private volatile boolean uplinkEnabled;
 
     public interface StatusListener {
         void onStatus(String status);
@@ -312,6 +315,42 @@ public final class AprsIsManager {
         }
         appendLog(hide ? ">>> block APFMO: ON" : ">>> block APFMO: OFF");
         Log.i(TAG, "hideApfm=" + hide);
+    }
+
+    // ---------------------------------------------------------------------
+    // RF→IS gateway (uplink): radio frames forwarded to the APRS-IS server
+    // ---------------------------------------------------------------------
+
+    /** True when the 网关 (RF→服务器) uplink is enabled in the settings panel. */
+    public boolean isUplinkEnabled() {
+        return uplinkEnabled;
+    }
+
+    /**
+     * Toggle the RF→IS uplink. When ON, every APRS frame decoded from the
+     * Bluetooth radio TNC is forwarded to the APRS-IS server over the network
+     * connection (the network feed and the BT TNC must both be running).
+     * Server-received lines are never forwarded back — strictly one-way.
+     */
+    public void setUplinkEnabled(boolean on) {
+        uplinkEnabled = on;
+        AprsIsPrefs.setUplinkEnabled(context, on);
+        appendLog(on ? ">>> 网关（RF→服务器）: 开" : ">>> 网关（RF→服务器）: 关");
+        Log.i(TAG, "uplinkEnabled=" + on);
+    }
+
+    /** Called by {@code TncBluetoothClient} for every decoded radio frame. */
+    private boolean forwardUplink(String line) {
+        if (!uplinkEnabled) {
+            return false;
+        }
+        if (running && client != null && client.isConnected()) {
+            boolean ok = client.sendLine(line);
+            appendLog(ok ? "网关 ↑ " + line : "网关：写入失败 — " + line);
+            return ok;
+        }
+        appendLog("网关：网络未连接，跳过 — " + line);
+        return false;
     }
 
     // ---------------------------------------------------------------------

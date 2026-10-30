@@ -25,6 +25,7 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_FILTER_CALLS = "aprsfeed_filter_calls";
     public static final String PREF_APRSIS_RANGE_KM = "aprsfeed_range_km";
     public static final String PREF_APRSIS_HIDE_APFM = "aprsfeed_hide_apfm";
+    public static final String PREF_APRSIS_UPLINK = "aprsfeed_uplink";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -139,6 +140,20 @@ public final class AprsIsPrefs {
 
     public static void setHideApfm(Context context, boolean hide) {
         getPrefs(context).edit().putBoolean(PREF_APRSIS_HIDE_APFM, hide).apply();
+    }
+
+    /**
+     * RF→IS uplink (gateway) switch: when enabled, APRS frames decoded from the
+     * Bluetooth radio TNC are forwarded to the APRS-IS server over the network
+     * connection (requires both the network feed and the BT TNC to be running).
+     * Default OFF — receive-only.
+     */
+    public static boolean getUplinkEnabled(Context context) {
+        return getPrefs(context).getBoolean(PREF_APRSIS_UPLINK, false);
+    }
+
+    public static void setUplinkEnabled(Context context, boolean on) {
+        getPrefs(context).edit().putBoolean(PREF_APRSIS_UPLINK, on).apply();
     }
 
     // ---------------------------------------------------------------------
