@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">APRS-IS Feed</string>
-    <string name="plugin_name">APRS-IS Feed</string>
-    <string name="plugin_description">Receive-only APRS-IS position feed: read APRS position beacons from a user-configured APRS-IS server and display them on the map with standard APRS symbols.</string>
+    <string name="app_name">aprs tool</string>
+    <string name="plugin_name">aprs tool</string>
+    <string name="plugin_description">APRS-IS 网络收发 + 蓝牙电台 KISS TNC + 语音双向与 PTT 远程发射 + RF→IS 网关。连接 APRS-IS 服务器收发 APRS 数据，通过蓝牙连接电台做网关。</string>
 </resources>
