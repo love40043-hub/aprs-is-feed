@@ -531,12 +531,14 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
     }
 
-    /** Syncs the 语音网关 checkbox with the manager state without re-triggering it. */
+    /** Syncs the 语音网关 checkbox with the SAVED setting (not the runtime
+     * state) so disconnecting the radio never un-checks / changes the option.
+     * The checkbox reflects what will happen on the NEXT radio connect. */
     private void syncVoiceBox() {
         if (voiceBox == null) {
             return;
         }
-        boolean checked = manager != null && manager.isVoiceRunning();
+        boolean checked = AprsIsPrefs.getVoiceEnabled(pluginContext);
         if (voiceBox.isChecked() == checked) {
             return;
         }
@@ -629,8 +631,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             // the radio is fully disconnected — otherwise the radio stays
             // connected via the audio link.
             manager.stopVoice();
+            // Do NOT touch the 语音网关 option: syncVoiceBox reads the SAVED
+            // setting, so the checkbox stays as the user left it and the
+            // voice gateway starts again automatically on the next connect
+            // if the option is enabled.
             syncVoiceBox();
-            toast("已断开电台（语音网关一并关闭）");
+            toast("已断开电台");
         } else {
             int pos = btDeviceSpinner != null ? btDeviceSpinner.getSelectedItemPosition() : -1;
             List<String> macs = bondedMacs();
@@ -678,6 +684,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                     || status.startsWith("TNC 已连接")) {
                 btStatusView.setTextColor(0xFFA5D6A7);
                 btStatusView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                // Auto-start the voice gateway on radio connect when the
+                // option is enabled — the option itself is never changed.
+                if (manager != null && AprsIsPrefs.getVoiceEnabled(pluginContext)
+                        && !manager.isVoiceRunning()) {
+                    manager.startVoice();
+                }
             } else {
                 btStatusView.setTextColor(0xFF80CBC4);
                 btStatusView.setTypeface(android.graphics.Typeface.DEFAULT);
