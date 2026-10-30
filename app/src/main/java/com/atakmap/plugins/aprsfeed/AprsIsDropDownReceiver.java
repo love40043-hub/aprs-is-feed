@@ -255,7 +255,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(voiceBox, matchWrap());
 
         TextView voiceHint = new TextView(pluginContext);
-        voiceHint.setText("开启后：电台语音经蓝牙 → 手机喇叭；按住左下角 PTT，"
+        voiceHint.setText("开启后：电台语音经蓝牙 → 手机喇叭；按住面板上的 PTT，"
                 + "手机麦克风 → 电台发射。需要蓝牙与录音权限。");
         voiceHint.setTextColor(0xFF78909C);
         voiceHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -409,7 +409,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         pttButton = new Button(pluginContext);
         pttButton.setText("PTT");
         pttButton.setTextColor(Color.WHITE);
-        pttButton.setBackgroundColor(0xFFBF360C);
+        pttButton.setBackgroundColor(0xFF2E7D32); // green = idle
         pttButton.setPadding(0, dp(12), 0, dp(12));
         pttButton.setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -419,14 +419,14 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                         if (manager != null) {
                             manager.pttPress();
                         }
-                        v.setBackgroundColor(0xFFDD2C00);
+                        v.setBackgroundColor(0xFFC62828); // red = transmitting
                         return true;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         if (manager != null) {
                             manager.pttRelease();
                         }
-                        v.setBackgroundColor(0xFFBF360C);
+                        v.setBackgroundColor(0xFF2E7D32);
                         return true;
                 }
                 return false;
@@ -434,11 +434,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         body.addView(pttButton, matchWrap());
 
-        // LOG window (raw server lines + connection events), fixed square size
-        // at the bottom: height = panel width, content scrolls inside.
+        // LOG window (raw server lines + connection events), fixed compact
+        // height at the bottom; content scrolls when it overflows.
         root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
         ScrollView logScroll = new ScrollView(pluginContext);
-        logScroll.setFillViewport(true);
+        logScroll.setFillViewport(false); // do not stretch 1-line content over
+        // the whole viewport (that made the LOG area look full of blank space)
         logView = new TextView(pluginContext);
         logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         logView.setTextColor(0xFF90A4AE);
@@ -447,20 +448,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         logScroll.addView(logView, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
-        int panelWidth = dp(160);
-        try {
-            android.util.DisplayMetrics dm = pluginContext.getResources()
-                    .getDisplayMetrics();
-            if (dm != null && dm.widthPixels > 0) {
-                panelWidth = dm.widthPixels / 2; // main panel is HALF_WIDTH
-            }
-        } catch (Exception ignored) {
-        }
-        if (panelWidth <= 0) {
-            panelWidth = dp(160);
-        }
         logScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, panelWidth));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
         root.addView(logScroll, matchWrap());
 
         panelView = root;

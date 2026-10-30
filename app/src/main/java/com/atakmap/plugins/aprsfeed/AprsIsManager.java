@@ -376,7 +376,6 @@ public final class AprsIsManager {
 
     private BluetoothAudioClient audioClient;
     private VoiceGateway voice;
-    private PttOverlay pttOverlay;
     private volatile boolean voiceEnabled;
 
     /** Listener wired to the audio client; every event also lands in the LOG. */
@@ -439,24 +438,17 @@ public final class AprsIsManager {
         }
         voice.start();
         audioClient.start();
-        if (pttOverlay == null) {
-            pttOverlay = new PttOverlay(mapView, voice);
-        }
-        pttOverlay.setVisible(true);
         appendLog(">>> 语音网关（蓝牙语音 + PTT）: 开");
         Log.i(TAG, "voice gateway started");
     }
 
-    /** Stop the voice gateway: close the audio channel and hide the PTT button. */
+    /** Stop the voice gateway: close the audio channel. */
     public synchronized void stopVoice() {
         if (voice != null) {
             voice.stop();
         }
         if (audioClient != null) {
             audioClient.stop();
-        }
-        if (pttOverlay != null) {
-            pttOverlay.setVisible(false);
         }
         appendLog(">>> 语音网关（蓝牙语音 + PTT）: 关");
         Log.i(TAG, "voice gateway stopped");
