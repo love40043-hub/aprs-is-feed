@@ -27,7 +27,7 @@ public final class AprsIsClient {
     private static final String TAG = "APRSFeed.APRSIS.Client";
     private static final String SOFTWARE = "UV-CORE-APRSIS";
     private static final String VERSION = "1.0";
-    private static final long RECONNECT_DELAY_MS = 3000L;
+    private static final long RECONNECT_DELAY_MS = 10000L;
     private static final int CONNECT_TIMEOUT_MS = 10000;
     private static final int READ_TIMEOUT_MS = 120000;
 

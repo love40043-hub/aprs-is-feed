@@ -405,7 +405,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         buttons.setPadding(0, dp(4), 0, 0);
 
         toggleButton = new Button(pluginContext);
-        toggleButton.setText("开始");
+        toggleButton.setText("连接服务器");
         toggleButton.setTextColor(Color.WHITE);
         toggleButton.setBackgroundColor(0xFF1B5E20);
         toggleButton.setOnClickListener(v -> onToggleClicked());
@@ -522,7 +522,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             return;
         }
         boolean running = manager != null && manager.isRunning();
-        toggleButton.setText(running ? "停止" : "开始");
+        toggleButton.setText(running ? "断开服务器" : "连接服务器");
         toggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF1B5E20);
     }
 
