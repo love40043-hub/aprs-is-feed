@@ -1,18 +1,27 @@
 package com.atakmap.plugins.aprsfeed;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Properties;
 
 /**
- * Preferences for the APRS-IS receive-only feed.
+ * Preferences for the APRS-IS feed plugin.
  *
- * <p>All values live in ATAK's default SharedPreferences (the plugin runs inside the
- * ATAK process, so plugin-context prefs are not usable). Keys are wired into
- * {@code SettingsFragment} / {@code preferences.xml} exactly like the UV-PRO settings.</p>
+ * <p>All settings are persisted to a <b>dedicated plain file</b> inside the
+ * app's files directory ({@code files/aprsfeed_settings.properties}), NOT to
+ * Android SharedPreferences: ATAK rebuilds/reconfigures its prefs on every
+ * start, which wiped plugin values on restart. A plain file survives ATAK
+ * restarts, reconfiguration and plugin updates. The file is read once when the
+ * plugin starts and written synchronously on every change (确定 button or
+ * keystroke auto-save).</p>
  */
 public final class AprsIsPrefs {
 
@@ -41,15 +50,80 @@ public final class AprsIsPrefs {
     public static final String DEFAULT_RANGE_KM = "200";
     public static final String DEFAULT_STALE_MINUTES = "30";
 
+    private static final String SETTINGS_FILE = "aprsfeed_settings.properties";
+    private static final Properties props = new Properties();
+    private static File settingsFile;
+    private static boolean loaded = false;
+
     private AprsIsPrefs() {
     }
 
+    private static synchronized File fileFor(Context context) {
+        if (settingsFile == null && context != null) {
+            Context app = context.getApplicationContext();
+            if (app == null) {
+                app = context;
+            }
+            settingsFile = new File(app.getFilesDir(), SETTINGS_FILE);
+        }
+        return settingsFile;
+    }
+
+    /** Read the settings file once, on first access. */
+    private static synchronized void ensureLoaded(Context context) {
+        if (loaded || context == null) {
+            return;
+        }
+        File f = fileFor(context);
+        if (f != null && f.exists()) {
+            try (InputStreamReader reader = new InputStreamReader(
+                    new FileInputStream(f), "UTF-8")) {
+                props.load(reader);
+            } catch (Exception ignored) {
+            }
+        }
+        loaded = true;
+    }
+
+    /** Write the whole settings file synchronously (small, <1 KB). */
+    private static synchronized void save(Context context) {
+        File f = fileFor(context);
+        if (f == null) {
+            return;
+        }
+        try {
+            File dir = f.getParentFile();
+            if (dir != null && !dir.exists()) {
+                dir.mkdirs();
+            }
+            try (OutputStreamWriter writer = new OutputStreamWriter(
+                    new FileOutputStream(f), "UTF-8")) {
+                props.store(writer, "APRS-IS Feed settings");
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static synchronized String get(Context context, String key,
+                                           String def) {
+        ensureLoaded(context);
+        String v = props.getProperty(key);
+        return v != null ? v : def;
+    }
+
+    private static synchronized void set(Context context, String key,
+                                         String value) {
+        ensureLoaded(context);
+        props.setProperty(key, value != null ? value : "");
+        save(context);
+    }
+
     public static boolean isEnabled(Context context) {
-        return getPrefs(context).getBoolean(PREF_APRSIS_ENABLED, false);
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_ENABLED, "false"));
     }
 
     public static String getServer(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_SERVER, DEFAULT_SERVER);
+        String s = get(context, PREF_APRSIS_SERVER, DEFAULT_SERVER);
         if (s == null || s.trim().isEmpty()) {
             return DEFAULT_SERVER;
         }
@@ -57,7 +131,7 @@ public final class AprsIsPrefs {
     }
 
     public static int getPort(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_PORT, DEFAULT_PORT);
+        String s = get(context, PREF_APRSIS_PORT, DEFAULT_PORT);
         try {
             int port = Integer.parseInt(s != null ? s.trim() : DEFAULT_PORT);
             if (port >= 1 && port <= 65535) {
@@ -68,9 +142,9 @@ public final class AprsIsPrefs {
         return Integer.parseInt(DEFAULT_PORT);
     }
 
-    /** Login callsign for the APRS-IS user line; falls back to the configured APRS callsign. */
+    /** Login callsign for the APRS-IS user line; falls back to N0CALL. */
     public static String getLoginCall(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_LOGIN, "");
+        String s = get(context, PREF_APRSIS_LOGIN, "");
         if (s == null || s.trim().isEmpty()) {
             s = "N0CALL"; // standalone plugin: no UV-CORE settings to fall back to
         }
@@ -79,7 +153,7 @@ public final class AprsIsPrefs {
 
     /** APRS-IS passcode. Empty → login with {@code pass -1} (accepted read-only by many feeds). */
     public static String getPasscode(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_PASSCODE, "");
+        String s = get(context, PREF_APRSIS_PASSCODE, "");
         return s != null ? s.trim() : "";
     }
 
@@ -88,7 +162,7 @@ public final class AprsIsPrefs {
      * no filter is configured — the feed then shows every position received from the server.
      */
     public static List<String> getFilterCalls(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_FILTER_CALLS, "");
+        String s = get(context, PREF_APRSIS_FILTER_CALLS, "");
         List<String> out = new ArrayList<>();
         if (s == null || s.trim().isEmpty()) {
             return out;
@@ -104,7 +178,7 @@ public final class AprsIsPrefs {
 
     /** Minutes without an update before a station marker is removed from the map. */
     public static int getStaleMinutes(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_STALE_MINUTES, DEFAULT_STALE_MINUTES);
+        String s = get(context, PREF_APRSIS_STALE_MINUTES, DEFAULT_STALE_MINUTES);
         try {
             int min = Integer.parseInt(s != null ? s.trim() : DEFAULT_STALE_MINUTES);
             if (min >= 1 && min <= 24 * 60) {
@@ -120,7 +194,7 @@ public final class AprsIsPrefs {
      * field is empty / invalid — no range filter is installed then.
      */
     public static int getRangeKm(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_RANGE_KM, "");
+        String s = get(context, PREF_APRSIS_RANGE_KM, "");
         if (s == null || s.trim().isEmpty()) {
             return 0;
         }
@@ -136,11 +210,11 @@ public final class AprsIsPrefs {
 
     /** Quick filter: block stations whose route contains the exact token {@code APFMO}. Default ON. */
     public static boolean getHideApfm(Context context) {
-        return getPrefs(context).getBoolean(PREF_APRSIS_HIDE_APFM, true);
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_HIDE_APFM, "true"));
     }
 
     public static void setHideApfm(Context context, boolean hide) {
-        getPrefs(context).edit().putBoolean(PREF_APRSIS_HIDE_APFM, hide).apply();
+        set(context, PREF_APRSIS_HIDE_APFM, String.valueOf(hide));
     }
 
     /**
@@ -150,78 +224,72 @@ public final class AprsIsPrefs {
      * Default OFF — receive-only.
      */
     public static boolean getUplinkEnabled(Context context) {
-        return getPrefs(context).getBoolean(PREF_APRSIS_UPLINK, false);
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_UPLINK, "false"));
     }
 
     public static void setUplinkEnabled(Context context, boolean on) {
-        getPrefs(context).edit().putBoolean(PREF_APRSIS_UPLINK, on).apply();
+        set(context, PREF_APRSIS_UPLINK, String.valueOf(on));
     }
 
     /**
      * Voice gateway switch: when enabled, the plugin opens the Bluetooth audio
-     * channel (SBC voice both ways) and shows the bottom-left PTT button.
-     * Default OFF.
+     * channel (SBC voice both ways) and enables the PTT button. Default OFF.
      */
     public static boolean getVoiceEnabled(Context context) {
-        return getPrefs(context).getBoolean(PREF_APRSIS_VOICE, false);
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_VOICE, "false"));
     }
 
     public static void setVoiceEnabled(Context context, boolean on) {
-        getPrefs(context).edit().putBoolean(PREF_APRSIS_VOICE, on).apply();
+        set(context, PREF_APRSIS_VOICE, String.valueOf(on));
     }
 
     // ---------------------------------------------------------------------
-    // Setters — used by the APRS-IS panel to persist user input before start.
+    // Setters — used by the APRS-IS panel to persist user input.
     // ---------------------------------------------------------------------
 
     public static void setEnabled(Context context, boolean enabled) {
-        getPrefs(context).edit().putBoolean(PREF_APRSIS_ENABLED, enabled).apply();
+        set(context, PREF_APRSIS_ENABLED, String.valueOf(enabled));
     }
 
     public static void setServer(Context context, String server) {
-        getPrefs(context).edit().putString(PREF_APRSIS_SERVER,
-                server != null ? server.trim() : "").apply();
+        set(context, PREF_APRSIS_SERVER, server != null ? server.trim() : "");
     }
 
     public static void setPort(Context context, String port) {
-        getPrefs(context).edit().putString(PREF_APRSIS_PORT,
-                port != null ? port.trim() : "").apply();
+        set(context, PREF_APRSIS_PORT, port != null ? port.trim() : "");
     }
 
     public static void setLoginCall(Context context, String login) {
-        getPrefs(context).edit().putString(PREF_APRSIS_LOGIN,
-                login != null ? login.trim().toUpperCase(Locale.US) : "").apply();
+        set(context, PREF_APRSIS_LOGIN,
+                login != null ? login.trim().toUpperCase(Locale.US) : "");
     }
 
     public static void setPasscode(Context context, String passcode) {
-        getPrefs(context).edit().putString(PREF_APRSIS_PASSCODE,
-                passcode != null ? passcode.trim() : "").apply();
+        set(context, PREF_APRSIS_PASSCODE,
+                passcode != null ? passcode.trim() : "");
     }
 
     public static void setFilterCalls(Context context, String calls) {
-        getPrefs(context).edit().putString(PREF_APRSIS_FILTER_CALLS,
-                calls != null ? calls.trim() : "").apply();
+        set(context, PREF_APRSIS_FILTER_CALLS,
+                calls != null ? calls.trim() : "");
     }
 
     public static void setStaleMinutes(Context context, int minutes) {
-        getPrefs(context).edit().putString(PREF_APRSIS_STALE_MINUTES,
-                String.valueOf(minutes)).apply();
+        set(context, PREF_APRSIS_STALE_MINUTES, String.valueOf(minutes));
     }
 
     public static void setRangeKm(Context context, String km) {
-        getPrefs(context).edit().putString(PREF_APRSIS_RANGE_KM,
-                km != null ? km.trim() : "").apply();
+        set(context, PREF_APRSIS_RANGE_KM, km != null ? km.trim() : "");
     }
 
     /** Bluetooth TNC radio MAC address (e.g. the VGC VR-N76). Empty = not configured. */
     public static String getBtDeviceMac(Context context) {
-        String s = getPrefs(context).getString(PREF_APRSIS_BT_MAC, "");
+        String s = get(context, PREF_APRSIS_BT_MAC, "");
         return s != null ? s.trim() : "";
     }
 
     public static void setBtDeviceMac(Context context, String mac) {
-        getPrefs(context).edit().putString(PREF_APRSIS_BT_MAC,
-                mac != null ? mac.trim() : "").apply();
+        set(context, PREF_APRSIS_BT_MAC, mac != null ? mac.trim() : "");
     }
 
     /**
@@ -281,20 +349,9 @@ public final class AprsIsPrefs {
         return buildServerFilter(calls, 0, 0, 0);
     }
 
-    private static SharedPreferences getPrefs(Context context) {
-        Context ctx = context != null ? context.getApplicationContext() : null;
-        if (ctx == null) {
-            ctx = context;
-        }
-        // Dedicated private file — NOT ATAK's default SharedPreferences: ATAK
-        // rebuilds its default prefs on every start from packaged/ synced
-        // config, which wiped plugin values on restart. A private file
-        // survives ATAK restarts and reconfigure.
-        return ctx.getSharedPreferences("aprsfeed_prefs", 0); // MODE_PRIVATE
-    }
-
     /** Raw stored value for a key (no fallback resolution) — used to detect user-set fields. */
     public static String getPrefsRaw(Context context, String key) {
-        return getPrefs(context).getString(key, null);
+        ensureLoaded(context);
+        return props.getProperty(key);
     }
 }

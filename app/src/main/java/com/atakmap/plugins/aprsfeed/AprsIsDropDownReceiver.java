@@ -434,13 +434,25 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         body.addView(pttButton, matchWrap());
 
-        // LOG window — a FIXED-SIZE window (below the PTT button, at the very
-        // bottom of the panel) with its own internal vertical scroll. Content
-        // is newest-at-the-bottom and auto-scrolls down; it does NOT push the
-        // controls above it (they live in the upper scroll area).
-        root.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
+        // LOG window — INSIDE the panel's single scroll area (so it follows
+        // the screen when the user scrolls the panel) but a FIXED-SIZE window
+        // (below the PTT button) with its own internal vertical scroll.
+        // Content is newest-at-the-bottom and auto-scrolls down; the fixed
+        // height means the LOG never pushes the controls above it.
+        body.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
         logScroll = new ScrollView(pluginContext);
         logScroll.setFillViewport(false);
+        // The inner LOG ScrollView must win the vertical gesture inside its
+        // window; ask the outer panel ScrollView not to intercept.
+        logScroll.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return false;
+            }
+        });
         logView = new TextView(pluginContext);
         logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         logView.setTextColor(0xFF90A4AE);
@@ -451,7 +463,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 ScrollView.LayoutParams.WRAP_CONTENT));
         // Fixed height — never WRAP_CONTENT, so the LOG can't push the rest
         // of the panel off screen.
-        root.addView(logScroll, new LinearLayout.LayoutParams(
+        body.addView(logScroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
 
         panelView = root;
