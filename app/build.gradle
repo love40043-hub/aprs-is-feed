@@ -121,10 +121,6 @@ android {
     defaultConfig {
         minSdkVersion 21
         targetSdkVersion 34
-        ndk {
-            ndkVersion "23.0.7599858"
-            abiFilters "armeabi-v7a", "arm64-v8a", "x86"
-        }
     }
 
     lint {
