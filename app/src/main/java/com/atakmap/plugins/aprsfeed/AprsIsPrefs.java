@@ -1,27 +1,24 @@
 package com.atakmap.plugins.aprsfeed;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.preference.PreferenceManager;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Properties;
 
 /**
  * Preferences for the APRS-IS feed plugin.
  *
- * <p>All settings are persisted to a <b>dedicated plain file</b> inside the
- * app's files directory ({@code files/aprsfeed_settings.properties}), NOT to
- * Android SharedPreferences: ATAK rebuilds/reconfigures its prefs on every
- * start, which wiped plugin values on restart. A plain file survives ATAK
- * restarts, reconfiguration and plugin updates. The file is read once when the
- * plugin starts and written synchronously on every change (确定 button or
- * keystroke auto-save).</p>
+ * <p>Follows the approach used by the official TAK-UV-CORE plugin: settings
+ * live in ATAK's default SharedPreferences (the plugin runs inside the ATAK
+ * process, so that file is ATAK's own and survives restarts). As a second
+ * line of defence every value is ALSO written to a dedicated private prefs
+ * file ({@code aprsfeed_prefs}), and reads fall back to it when the default
+ * prefs entry is missing — so the settings survive even if one store is ever
+ * rebuilt/cleared. Writes use synchronous {@code commit()} (not {@code apply})
+ * so a killed process can never lose the last keystroke.</p>
  */
 public final class AprsIsPrefs {
 
@@ -41,6 +38,9 @@ public final class AprsIsPrefs {
 
     public static final String KEY_CAT_APRSIS = "aprsfeed_cat_aprsis";
 
+    /** Private fallback file (in addition to the default SharedPreferences). */
+    private static final String PRIVATE_PREFS = "aprsfeed_prefs";
+
     public static final String DEFAULT_SERVER = "china.aprs2.net";
     public static final String DEFAULT_PORT = "14580";
     public static final String DEFAULT_LOGIN = "";
@@ -50,72 +50,62 @@ public final class AprsIsPrefs {
     public static final String DEFAULT_RANGE_KM = "200";
     public static final String DEFAULT_STALE_MINUTES = "30";
 
-    private static final String SETTINGS_FILE = "aprsfeed_settings.properties";
-    private static final Properties props = new Properties();
-    private static File settingsFile;
-    private static boolean loaded = false;
-
     private AprsIsPrefs() {
     }
 
-    private static synchronized File fileFor(Context context) {
-        if (settingsFile == null && context != null) {
-            Context app = context.getApplicationContext();
-            if (app == null) {
-                app = context;
-            }
-            settingsFile = new File(app.getFilesDir(), SETTINGS_FILE);
-        }
-        return settingsFile;
+    /** Primary store: ATAK default prefs (exactly like TAK-UV-CORE). */
+    private static SharedPreferences def(Context context) {
+        return PreferenceManager.getDefaultSharedPreferences(context);
     }
 
-    /** Read the settings file once, on first access. */
-    private static synchronized void ensureLoaded(Context context) {
-        if (loaded || context == null) {
-            return;
+    /** Fallback store: dedicated private prefs file. */
+    private static SharedPreferences priv(Context context) {
+        Context app = context.getApplicationContext();
+        if (app == null) {
+            app = context;
         }
-        File f = fileFor(context);
-        if (f != null && f.exists()) {
-            try (InputStreamReader reader = new InputStreamReader(
-                    new FileInputStream(f), "UTF-8")) {
-                props.load(reader);
-            } catch (Exception ignored) {
-            }
-        }
-        loaded = true;
+        return app.getSharedPreferences(PRIVATE_PREFS, 0); // MODE_PRIVATE
     }
 
-    /** Write the whole settings file synchronously (small, <1 KB). */
-    private static synchronized void save(Context context) {
-        File f = fileFor(context);
-        if (f == null) {
-            return;
+    /** Read: default prefs first, private file as fallback. */
+    private static String get(Context context, String key, String def) {
+        SharedPreferences d = def(context);
+        if (d != null) {
+            String v = d.getString(key, null);
+            if (v != null) {
+                return v;
+            }
         }
         try {
-            File dir = f.getParentFile();
-            if (dir != null && !dir.exists()) {
-                dir.mkdirs();
-            }
-            try (OutputStreamWriter writer = new OutputStreamWriter(
-                    new FileOutputStream(f), "UTF-8")) {
-                props.store(writer, "APRS-IS Feed settings");
+            SharedPreferences p = priv(context);
+            if (p != null) {
+                String v = p.getString(key, null);
+                if (v != null) {
+                    return v;
+                }
             }
         } catch (Exception ignored) {
         }
+        return def;
     }
 
-    private static synchronized String get(Context context, String key,
-                                           String def) {
-        ensureLoaded(context);
-        String v = props.getProperty(key);
-        return v != null ? v : def;
-    }
-
-    private static synchronized void set(Context context, String key,
-                                         String value) {
-        ensureLoaded(context);
-        props.setProperty(key, value != null ? value : "");
-        save(context);
+    /** Write: synchronously to BOTH stores (default prefs + private file). */
+    private static void set(Context context, String key, String value) {
+        String v = value != null ? value : "";
+        try {
+            SharedPreferences d = def(context);
+            if (d != null) {
+                d.edit().putString(key, v).commit();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            SharedPreferences p = priv(context);
+            if (p != null) {
+                p.edit().putString(key, v).commit();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public static boolean isEnabled(Context context) {
@@ -351,7 +341,20 @@ public final class AprsIsPrefs {
 
     /** Raw stored value for a key (no fallback resolution) — used to detect user-set fields. */
     public static String getPrefsRaw(Context context, String key) {
-        ensureLoaded(context);
-        return props.getProperty(key);
+        SharedPreferences d = def(context);
+        if (d != null) {
+            String v = d.getString(key, null);
+            if (v != null) {
+                return v;
+            }
+        }
+        try {
+            SharedPreferences p = priv(context);
+            if (p != null) {
+                return p.getString(key, null);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 }
