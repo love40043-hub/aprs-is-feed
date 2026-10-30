@@ -9,6 +9,7 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -381,8 +382,16 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         logScroll.addView(logView, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
-        int panelWidth = getMapView() != null
-                ? getMapView().getWidth() / 2 : dp(160);
+        // LOG window: fixed square (height = panel width), content scrolls inside.
+        int panelWidth = dp(160);
+        try {
+            android.util.DisplayMetrics dm = pluginContext.getResources()
+                    .getDisplayMetrics();
+            if (dm != null && dm.widthPixels > 0) {
+                panelWidth = dm.widthPixels / 2; // main panel is HALF_WIDTH
+            }
+        } catch (Exception ignored) {
+        }
         if (panelWidth <= 0) {
             panelWidth = dp(160);
         }
@@ -507,8 +516,29 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             items.add("未配对蓝牙设备 — 请先在系统蓝牙设置中配对电台");
             macs.add("");
         }
-        ArrayAdapter<String> listAdapter = new ArrayAdapter<>(pluginContext,
-                android.R.layout.simple_spinner_item, items);
+        ArrayAdapter<String> listAdapter = new ArrayAdapter<String>(pluginContext,
+                android.R.layout.simple_spinner_item, items) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = convertView instanceof TextView
+                        ? (TextView) convertView : new TextView(pluginContext);
+                tv.setText(getItem(position));
+                tv.setTextColor(0xFFEEEEEE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                return tv;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView tv = convertView instanceof TextView
+                        ? (TextView) convertView : new TextView(pluginContext);
+                tv.setText(getItem(position));
+                tv.setTextColor(0xFFEEEEEE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                tv.setPadding(dp(8), dp(8), dp(8), dp(8));
+                return tv;
+            }
+        };
         listAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         btDeviceSpinner.setAdapter(listAdapter);
         int savedPos = -1;
@@ -572,6 +602,15 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     public void onTncStatus(String status) {
         if (btStatusView != null && status != null) {
             btStatusView.setText(status);
+            // Connected → highlight the radio name so it is easy to spot.
+            if (status.startsWith("TNC connected")
+                    || status.startsWith("TNC 已连接")) {
+                btStatusView.setTextColor(0xFFA5D6A7);
+                btStatusView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            } else {
+                btStatusView.setTextColor(0xFF80CBC4);
+                btStatusView.setTypeface(android.graphics.Typeface.DEFAULT);
+            }
         }
         syncBtToggleButton();
     }
@@ -594,13 +633,16 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (ctx == null) {
             return;
         }
-        // Keep only server/port/range defaults visible; login/passcode/filter stay
-        // blank so the user fills them deliberately (empty login → N0CALL read-only).
+        // Show the saved values so the user can verify/edit them; blank fields
+        // only mean nothing was saved yet (empty login → N0CALL read-only).
         serverField.setText(AprsIsPrefs.getServer(ctx));
         portField.setText(String.valueOf(AprsIsPrefs.getPort(ctx)));
-        loginField.setText("");
-        passcodeField.setText("");
-        filterField.setText("");
+        String rawLogin = AprsIsPrefs.getPrefsRaw(ctx, AprsIsPrefs.PREF_APRSIS_LOGIN);
+        loginField.setText(rawLogin != null ? rawLogin : "");
+        String rawPass = AprsIsPrefs.getPrefsRaw(ctx, AprsIsPrefs.PREF_APRSIS_PASSCODE);
+        passcodeField.setText(rawPass != null ? rawPass : "");
+        String rawFilter = AprsIsPrefs.getPrefsRaw(ctx, AprsIsPrefs.PREF_APRSIS_FILTER_CALLS);
+        filterField.setText(rawFilter != null ? rawFilter : "");
         int rangeKm = AprsIsPrefs.getRangeKm(ctx);
         String rawRange = AprsIsPrefs.getPrefsRaw(ctx, AprsIsPrefs.PREF_APRSIS_RANGE_KM);
         rangeField.setText(rawRange != null && !rawRange.isEmpty()

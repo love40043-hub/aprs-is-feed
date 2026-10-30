@@ -167,11 +167,15 @@ public final class TncBluetoothClient {
                 return false;
             }
             connected = true;
-            if (listener != null) {
-                listener.onStateChanged(true, device.getName() + " (" + deviceMac + ")");
+            String devName = device.getName();
+            if (devName == null || devName.trim().isEmpty()) {
+                devName = "电台";
             }
-            Log.i(TAG, "connected " + device.getName() + " " + deviceMac);
-            fireLog("BT TNC connected · " + device.getName() + " · " + deviceMac);
+            if (listener != null) {
+                listener.onStateChanged(true, devName + " (" + deviceMac + ")");
+            }
+            Log.i(TAG, "connected " + devName + " " + deviceMac);
+            fireLog("BT TNC connected · " + devName + " · " + deviceMac);
 
             InputStream in = socket.getInputStream();
             KissDecoder decoder = new KissDecoder();
