@@ -110,7 +110,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         manager.setStatusListener(this);
         manager.setLogListener(this);
         manager.setTncStatusListener(s -> onTncStatus(s));
-        manager.setChannelListener(s -> onChannelStatus(s));
         syncToggleButton();
         // Force a status refresh on open so the server state line is never blank.
         if (manager != null) {
@@ -125,6 +124,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         // this the LOG area stays blank until the next live event. If the ring
         // is empty a self-check line proves the window is live.
         restoreLogFromManager();
+        // 订阅信道显示：必须在 channelView 构建之后（ensurePanel 已执行），
+        // 否则 setChannelListener 的立即回放会因 channelView==null 被吞掉，
+        // 面板重开时显示停留在"信道：--"或旧值不刷新。
+        manager.setChannelListener(s -> onChannelStatus(s));
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
