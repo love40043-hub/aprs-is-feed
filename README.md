@@ -21,7 +21,7 @@
 | 信道/频率显示 | 威诺私有协议实时读取当前工作信道与频率，显示在 PTT 键上方；换信道 2-3 秒内更新 |
 | 操作面板 | 工具栏图标 / 下拉面板：服务器地址、端口、登录呼号、Passcode、显示呼号过滤、电台选择、各网关开关、START / STOP / CLEAR MAP |
 | 服务器自定义 | 地址支持域名或 IPv4/IPv6 字面量；端口任意（默认 14580） |
-| 呼号过滤 | 逗号分隔多个呼号；`BG6ABC` = 基呼号 + 全部后缀（`-0`~`-15`）；`BG6ABC-9` = 只显示该精确后缀；留空 = 显示全部台站 |
+| 呼号过滤 | 逗号分隔多个呼号；只填基呼号 = 显示该呼号全部后缀（`-0`~`-15`）；填 `基呼号-后缀` = 只显示该精确后缀；留空 = 显示全部台站 |
 | 标准 APRS 图标 | 首次启动自动导入内置 `APRS-Symbols-APRSdroid.zip` 图标集，台站按 APRS 符号表/代码显示 |
 | 连接可靠性 | IPv6 优先连接、IPv4 回退（逐地址尝试）；断线自动重连（10s）；KISS 帧处理独立工作线程，多网关全开时读链路不阻塞 |
 | 过期清理 | 超过 30 分钟未更新的台站自动从地图移除（可在面板改） |
@@ -103,9 +103,9 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
 2. 填写：
    - **Server**：`china.aprs2.net`（或任意 APRS-IS 服务器域名 / IPv4 / IPv6 地址）
    - **Port**：`14580`
-   - **Login callsign**：你的 APRS-IS 登录呼号（示例呼号：`BG6ABC`）
+   - **Login callsign**：你的 APRS-IS 登录呼号
    - **Passcode**：与登录呼号配套的 APRS-IS passcode；**留空 = 只读登录（pass -1）**，多数服务器接受
-   - **Show callsigns**：过滤呼号，见上表规则（如 `BG7XYZ` 显示该呼号全部后缀台站）
+   - **Show callsigns**：过滤呼号，见上表规则（只填基呼号则显示该呼号全部后缀台站）
 3. **START** 开始接收；状态栏显示 `connected · 服务器:端口`；**STOP** 断开；**CLEAR MAP** 清空台站
 
 ### 2. 电台接入与 APRS 网关（RF）
@@ -142,8 +142,8 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
 
 - 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**，141 个 class
 - 单元测试：`AprsIsFilterTest` 19 断言 + `AprsIsLineParserTest` 24 断言 = **43 断言全部通过**
-- 服务器实测（2026-10-28）：`china.aprs2.net:14580` 订阅 `# filter b/BG7XYZ*` 8 秒内即收到
-  `bg7xyz-8>...!3212.66N/12144.99E...`（江苏吕四港，符号 /Y）；空 `# filter` 会被服务器拒绝
+- 服务器实测（2026-10-28）：`china.aprs2.net:14580` 按基呼号配置 filter 后 8 秒内即收到匹配台站
+  （如 `!3212.66N/12144.99E`，江苏吕四港，符号 /Y）；空 `# filter` 会被服务器拒绝
 - N76 实测（2026-11-02）：KISS TNC 蓝牙接入 RF 信标正常上地图；READ_SETTINGS 换信道实时同步
   （`settings chA=.. chB=.. vfoX=.. -> channel=N`）；KISS 事件订阅在固件被拒（`register event N not acked`），
   轮询 + poke 路径为最终方案
