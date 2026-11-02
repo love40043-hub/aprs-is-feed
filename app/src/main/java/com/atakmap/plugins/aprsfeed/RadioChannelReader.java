@@ -33,6 +33,7 @@ public final class RadioChannelReader {
     private static final int CMD_REGISTER_NOTIFICATION = 6;
     private static final int CMD_EVENT_NOTIFICATION = 9;
     private static final int CMD_READ_RF_CH = 13;
+    private static final int CMD_READ_SETTINGS = 10;
     private static final int CMD_GET_HT_STATUS = 20;
 
     private static final int EVENT_HT_STATUS_CHANGED = 1;
@@ -311,16 +312,15 @@ public final class RadioChannelReader {
         }
     }
 
-    /** 读取当前信道并推送显示文本。失败时保持上次显示。 */
+    /**
+     * 读取当前收听信道并推送显示文本。失败时保持上次显示。
+     *
+     * <p>信道号优先来自 READ_SETTINGS（A/B 双 VFO 设置 + 活跃 VFO 位）——
+     * 该命令对固件是"设置读取"，换信道后通常实时应答；GET_HT_STATUS
+     * 仅在固件发生状态活动（发射/接收）后才刷新信道号，降级为兜底。
+     */
     private void refreshNow() throws InterruptedException {
-        CommandReply ht = sendCommandSync(BASIC_GROUP, CMD_GET_HT_STATUS, new byte[0]);
-        if (ht == null || ht.status != STATUS_SUCCESS
-                || ht.payload == null || ht.payload.length < 4) {
-            return;
-        }
-        int rawChannel = parseCurrentChannelIdFromHtStatus(ht.payload);
-        int channelId = normalizeToGridChannel(rawChannel);
-        Log.d(TAG, "ht raw channel=" + rawChannel + " -> norm=" + channelId);
+        int channelId = readActiveChannelId();
         if (channelId < 0) {
             return;
         }
@@ -335,6 +335,39 @@ public final class RadioChannelReader {
         Log.i(TAG, "channel #" + info.channelId + " '" + info.name
                 + "' rx=" + info.rxFreqMHz + " tx=" + info.txFreqMHz);
         fireDisplay(display);
+    }
+
+    /**
+     * 活跃收听信道的绝对索引 [0,179]；无法判定返回 -1。
+     *
+     * <p>优先 READ_SETTINGS：解析 A/B 双 VFO 的信道号与 vfoX（1=A、2=B），
+     * 取活跃 VFO 的信道号（解决 N76 双 VFO 下同槽位不同信道的问题）。
+     * 失败回退 GET_HT_STATUS（固件状态活动后刷新）。
+     */
+    private int readActiveChannelId() throws InterruptedException {
+        CommandReply st = sendCommandSync(BASIC_GROUP, CMD_READ_SETTINGS, new byte[0]);
+        if (st != null && st.status == STATUS_SUCCESS
+                && st.payload != null && st.payload.length >= 12) {
+            SettingsState s = SettingsState.parse(st.payload);
+            if (s != null) {
+                int raw = (s.vfoX == 2) ? s.channelB : s.channelA;
+                int norm = normalizeToGridChannel(raw);
+                Log.d(TAG, "settings chA=" + s.channelA + " chB=" + s.channelB
+                        + " vfoX=" + s.vfoX + " -> channel=" + norm);
+                if (norm >= 0) {
+                    return norm;
+                }
+            }
+        }
+        CommandReply ht = sendCommandSync(BASIC_GROUP, CMD_GET_HT_STATUS, new byte[0]);
+        if (ht == null || ht.status != STATUS_SUCCESS
+                || ht.payload == null || ht.payload.length < 4) {
+            return -1;
+        }
+        int raw = parseCurrentChannelIdFromHtStatus(ht.payload);
+        int norm = normalizeToGridChannel(raw);
+        Log.d(TAG, "ht raw channel=" + raw + " -> norm=" + norm);
+        return norm;
     }
 
     private String buildDisplay(ChannelInfo info) {
@@ -486,6 +519,62 @@ public final class RadioChannelReader {
         int command;
         int status = -1;
         byte[] payload = new byte[0];
+    }
+
+    /** READ_SETTINGS 解析：A/B 双 VFO 信道号 + 活跃 VFO 位（移植 TAK-UV-CORE SettingsState）。 */
+    private static final class SettingsState {
+        int channelA;
+        int channelB;
+        int doubleChannel;
+        int autoShareLocCh;
+        int vfoX;
+
+        static SettingsState parse(byte[] rawSettings) {
+            if (rawSettings == null || rawSettings.length < 12) {
+                return null;
+            }
+            try {
+                SettingsState state = new SettingsState();
+                BitReader reader = new BitReader(rawSettings);
+                int channelALower = reader.readInt(4);
+                int channelBLower = reader.readInt(4);
+                reader.readBool();
+                reader.readInt(1);
+                state.doubleChannel = reader.readInt(2);
+                reader.readInt(4);
+                reader.readBool();
+                reader.readBool();
+                reader.readBool();
+                reader.readBool();
+                reader.readInt(3);
+                reader.readInt(4);
+                reader.readInt(5);
+                reader.readInt(2);
+                reader.readInt(3);
+                reader.readBool();
+                reader.readBool();
+                reader.readBool();
+                reader.readInt(3);
+                state.autoShareLocCh = reader.readInt(5);
+                reader.readInt(2);
+                reader.readInt(4);
+                reader.readInt(6);
+                reader.readBool();
+                reader.readBool();
+                reader.readBool();
+                reader.readBool();
+                reader.readInt(5);
+                state.vfoX = reader.readInt(2);
+                reader.readBool();
+                int channelAUpper = reader.readInt(4);
+                int channelBUpper = reader.readInt(4);
+                state.channelA = (channelAUpper << 4) | channelALower;
+                state.channelB = (channelBUpper << 4) | channelBLower;
+                return state;
+            } catch (Exception e) {
+                return null;
+            }
+        }
     }
 
     private static final class PendingRequest {
