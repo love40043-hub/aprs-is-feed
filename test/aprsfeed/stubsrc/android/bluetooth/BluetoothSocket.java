@@ -13,6 +13,10 @@ public final class BluetoothSocket {
         return null;
     }
 
+    public java.io.OutputStream getOutputStream() throws IOException {
+        return null;
+    }
+
     public void close() throws IOException {
     }
 }

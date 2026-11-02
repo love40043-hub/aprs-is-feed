@@ -16,4 +16,18 @@ public class ArrayAdapter<T> {
 
     public void setDropDownViewResource(int resource) {
     }
+
+    public T getItem(int position) {
+        return null;
+    }
+
+    public android.view.View getView(int position, android.view.View convertView,
+                                     android.view.ViewGroup parent) {
+        return null;
+    }
+
+    public android.view.View getDropDownView(int position, android.view.View convertView,
+                                             android.view.ViewGroup parent) {
+        return null;
+    }
 }

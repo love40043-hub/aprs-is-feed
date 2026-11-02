@@ -86,6 +86,12 @@ public final class AprsIsManager {
             // Every Bluetooth event goes to the shared LOG window too, so the user
             // can see connect/disconnect/errors without hunting the status line.
             appendLog("BT TNC: " + tncStatus);
+            // 蓝牙连接建立后启动信道读取（威诺私有协议），断开即停止。
+            if (connected) {
+                startChannelReader();
+            } else {
+                stopChannelReader();
+            }
         }
 
         @Override
@@ -235,6 +241,12 @@ public final class AprsIsManager {
             AprsIsFilter filter = new AprsIsFilter(calls);
             tnc.configure(mac, filter);
             tnc.setUplink(this::forwardUplink);
+            // 信道读取器挂在 TNC 的 SPP 通道上（同一连接、帧分流）。
+            if (channelReader == null) {
+                channelReader = new RadioChannelReader(
+                        tnc::sendRawBytes, this::onChannelInfo);
+            }
+            tnc.setChannelReader(channelReader);
             tnc.start();
             tncStatus = "TNC starting · " + mac;
             appendLog(">>> BT TNC start · " + mac);
@@ -252,6 +264,7 @@ public final class AprsIsManager {
         if (tnc != null) {
             tnc.stop();
         }
+        stopChannelReader();
         tncStatus = "TNC stopped";
         appendLog(">>> BT TNC stop");
         publishTncStatus();
@@ -260,6 +273,7 @@ public final class AprsIsManager {
     public void dispose() {
         stop();
         stopTnc();
+        stopChannelReader();
         stopVoice();
         if (display != null) {
             display.dispose();
@@ -287,6 +301,8 @@ public final class AprsIsManager {
 
     private volatile StatusListener panelStatusListener;
     private volatile StatusListener panelTncStatusListener;
+    private volatile StatusListener panelChannelListener;
+    private volatile RadioChannelReader channelReader;
     private volatile boolean hideApfm;
     private volatile boolean uplinkEnabled;
     private volatile boolean receiveEnabled;
@@ -310,6 +326,54 @@ public final class AprsIsManager {
         if (listener != null) {
             listener.onStatus(tncStatus);
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // 当前收听信道（名称 + 频率）显示
+    // ---------------------------------------------------------------------
+
+    /** 面板订阅信道显示（PTT 上方）。 */
+    public void setChannelListener(StatusListener listener) {
+        this.panelChannelListener = listener;
+        if (listener != null) {
+            RadioChannelReader r = channelReader;
+            listener.onStatus(r != null && !r.getLastDisplay().isEmpty()
+                    ? r.getLastDisplay() : "信道：--");
+        }
+    }
+
+    private void startChannelReader() {
+        RadioChannelReader r = channelReader;
+        if (r == null) {
+            r = new RadioChannelReader(tnc::sendRawBytes, this::onChannelInfo);
+            channelReader = r;
+            tnc.setChannelReader(r);
+        }
+        r.start();
+        appendLog(">>> 信道读取启动（威诺私有协议）");
+    }
+
+    private void stopChannelReader() {
+        RadioChannelReader r = channelReader;
+        if (r != null) {
+            r.stop();
+        }
+        publishChannel("信道：--");
+        appendLog(">>> 信道读取停止");
+    }
+
+    /** 信道读取回调（RadioChannelReader 轮询线程 → marshal 到 UI 线程）。 */
+    private void onChannelInfo(String display) {
+        publishChannel(display);
+    }
+
+    private void publishChannel(String display) {
+        ui.post(() -> {
+            StatusListener l = panelChannelListener;
+            if (l != null) {
+                l.onStatus(display);
+            }
+        });
     }
 
     // ---------------------------------------------------------------------

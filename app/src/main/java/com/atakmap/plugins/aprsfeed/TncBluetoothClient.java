@@ -9,6 +9,7 @@ import com.atakmap.plugins.aprsfeed.ax25.KissDecoder;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -42,9 +43,11 @@ public final class TncBluetoothClient {
     private volatile AprsIsFilter clientFilter = new AprsIsFilter(
             java.util.Collections.emptyList());
     private volatile UplinkSender uplink;
+    private volatile RadioChannelReader channelReader;
     private Thread thread;
     private volatile boolean connected;
     private volatile BluetoothSocket socket;
+    private volatile OutputStream out;
 
     /** Uplink hook: a decoded radio frame is offered for RF→IS forwarding. */
     public interface UplinkSender {
@@ -66,6 +69,33 @@ public final class TncBluetoothClient {
     /** Install (or clear) the RF→IS uplink callback; called on the reader thread. */
     public void setUplink(UplinkSender uplink) {
         this.uplink = uplink;
+    }
+
+    /** 挂接电台私有控制协议读取器（信道/频率查询）。同一 SPP 通道分流使用。 */
+    public void setChannelReader(RadioChannelReader channelReader) {
+        this.channelReader = channelReader;
+    }
+
+    /**
+     * 向电台发送原始字节（威诺私有协议帧）。
+     *
+     * @return true 当写入成功（连接中）；未连接时返回 false。
+     */
+    public boolean sendRawBytes(byte[] data) {
+        OutputStream o = out;
+        if (o == null || data == null || data.length == 0) {
+            return false;
+        }
+        synchronized (o) {
+            try {
+                o.write(data);
+                o.flush();
+                return true;
+            } catch (IOException e) {
+                Log.w(TAG, "sendRawBytes failed: " + e.getMessage());
+                return false;
+            }
+        }
     }
 
     public boolean isRunning() {
@@ -189,10 +219,17 @@ public final class TncBluetoothClient {
             fireLog("BT TNC connected · " + devName + " · " + deviceMac);
 
             InputStream in = s.getInputStream();
+            out = s.getOutputStream();
             KissDecoder decoder = new KissDecoder();
             byte[] buf = new byte[512];
             int n;
             while (!stopRequested.get() && (n = in.read(buf)) > 0) {
+                // 私有协议帧（0xFF 头）先交给 RadioChannelReader 消费，
+                // 其余字节进 KISS 解码器（AX.25），与 TAK-UV-CORE 分流一致。
+                if (channelReader != null
+                        && channelReader.onRawBytes(java.util.Arrays.copyOf(buf, n))) {
+                    continue;
+                }
                 decoder.feed(buf, n, this::handleKissFrame);
             }
             return false;
@@ -202,6 +239,7 @@ public final class TncBluetoothClient {
             return false;
         } finally {
             connected = false;
+            out = null;
             if (socket == s) {
                 socket = null;
             }

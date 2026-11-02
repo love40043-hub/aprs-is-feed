@@ -70,6 +70,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private Spinner btDeviceSpinner;
     private Button btToggleButton;
     private TextView btStatusView;
+    private TextView channelView;
     private Button pttButton;
     /** The main panel's single scroll area (the whole panel scrolls together,
      * LOG included — the LOG window must follow the screen when scrolling). */
@@ -109,6 +110,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         manager.setStatusListener(this);
         manager.setLogListener(this);
         manager.setTncStatusListener(s -> onTncStatus(s));
+        manager.setChannelListener(s -> onChannelStatus(s));
         syncToggleButton();
         // Force a status refresh on open so the server state line is never blank.
         if (manager != null) {
@@ -434,6 +436,15 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         // Main-panel PTT: hold to transmit, release to stop.
         // (The round bottom-left map PTT is a separate map widget; both drive
         // the same VoiceGateway.)
+        // 当前收听信道（名称 + 频率）显示区 — 位于 PTT 上方（用户要求）。
+        channelView = new TextView(pluginContext);
+        channelView.setTextColor(0xFFFFAB40);
+        channelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        channelView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        channelView.setPadding(0, dp(8), 0, dp(2));
+        channelView.setText("信道：--");
+        body.addView(channelView, matchWrap());
+
         TextView pttLabel = buildLabel("PTT 远程发射（按住发射，松开停止）");
         body.addView(pttLabel, matchWrap());
         pttButton = new Button(pluginContext);
@@ -735,6 +746,13 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         return macs;
     }
 
+    /** StatusListener for the current listening channel (name + frequency). */
+    public void onChannelStatus(String status) {
+        if (channelView != null && status != null) {
+            channelView.setText(status);
+        }
+    }
+
     /** StatusListener for the Bluetooth TNC block. */
     public void onTncStatus(String status) {
         if (btStatusView != null && status != null) {
@@ -961,6 +979,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             manager.setStatusListener(null);
             manager.setLogListener(null);
             manager.setTncStatusListener(null);
+            manager.setChannelListener(null);
         }
     }
 
@@ -982,6 +1001,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             manager.setStatusListener(null);
             manager.setLogListener(null);
             manager.setTncStatusListener(null);
+            manager.setChannelListener(null);
         }
         panelView = null;
         settingsView = null;
@@ -999,6 +1019,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         btDeviceSpinner = null;
         btToggleButton = null;
         btStatusView = null;
+        channelView = null;
         logBuffer.clear();
     }
 }

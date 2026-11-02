@@ -23,4 +23,12 @@ public abstract class Context {
     public android.content.res.AssetManager getAssets() {
         return new android.content.res.AssetManager();
     }
+
+    public android.content.pm.PackageManager getPackageManager() {
+        return new android.content.pm.PackageManager();
+    }
+
+    public SharedPreferences getSharedPreferences(String name, int mode) {
+        return new android.content.SharedPreferencesImpl();
+    }
 }

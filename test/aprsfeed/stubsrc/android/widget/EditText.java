@@ -17,4 +17,7 @@ public class EditText extends TextView {
 
     public void setBackgroundColor(int color) {
     }
+
+    public void addTextChangedListener(android.text.TextWatcher watcher) {
+    }
 }

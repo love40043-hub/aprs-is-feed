@@ -15,6 +15,26 @@ public class View {
     public interface OnCreateContextMenuListener {
     }
 
+    public interface OnTouchListener {
+        boolean onTouch(View v, MotionEvent e);
+    }
+
+    public interface ViewParent {
+        void requestDisallowInterceptTouchEvent(boolean disallowIntercept);
+    }
+
+    public static final int FOCUS_DOWN = 130;
+
+    public ViewParent getParent() {
+        return null;
+    }
+
+    public void setOnTouchListener(OnTouchListener l) {
+    }
+
+    public void setBackgroundColor(int color) {
+    }
+
     public boolean post(Runnable action) {
         return true;
     }
