@@ -45,6 +45,10 @@ public final class RadioChannelReader {
     private static final int STATUS_SUCCESS = 0;
     /** 每组信道数（0 基数组索引）。 */
     private static final int CHANNELS_PER_GROUP = 30;
+    /** VR-N76 信道组数（与 TAK-UV-CORE DEFAULT_GROUP_COUNT 一致）。 */
+    private static final int GROUP_COUNT = 6;
+    /** 全机信道总数：HT 状态返回的当前信道是绝对索引 [0, 179]。 */
+    private static final int TOTAL_CHANNELS = CHANNELS_PER_GROUP * GROUP_COUNT;
 
     private static final long POLL_INTERVAL_MS = 3000L;
     private static final int COMMAND_TIMEOUT_MS = 2000;
@@ -86,6 +90,8 @@ public final class RadioChannelReader {
     private volatile boolean running;
     private Thread pollThread;
     private volatile String lastDisplay = "";
+    /** 电台事件通知到达时置位，轮询线程据此立即刷新（无需等下一个 3s 周期）。 */
+    private volatile boolean dirty;
 
     public RadioChannelReader(ByteSender sender, Listener listener) {
         this.sender = sender;
@@ -184,10 +190,15 @@ public final class RadioChannelReader {
             return;
         }
         if (!pm.isReply) {
-            // 电台主动事件通知：仅记录（轮询线程会按节奏刷新，避免阻塞读线程）。
+            // 电台主动事件通知：置 dirty 让轮询线程立即刷新；仅记录事件类型，不阻塞读线程。
             if (pm.commandGroup == BASIC_GROUP && pm.command == CMD_EVENT_NOTIFICATION
                     && pm.bodyBytes.length > 0) {
-                Log.d(TAG, "radio event: type=" + (pm.bodyBytes[0] & 0xFF));
+                int eventType = pm.bodyBytes[0] & 0xFF;
+                Log.d(TAG, "radio event: type=" + eventType);
+                if (eventType == EVENT_HT_STATUS_CHANGED || eventType == EVENT_HT_CH_CHANGED
+                        || eventType == EVENT_HT_SETTINGS_CHANGED) {
+                    dirty = true;
+                }
             }
             return;
         }
@@ -252,6 +263,11 @@ public final class RadioChannelReader {
             } catch (Exception e) {
                 Log.w(TAG, "refresh failed: " + e.getMessage());
             }
+            // 电台事件通知到达（信道切换等）：跳过休眠立即再刷一轮。
+            if (dirty) {
+                dirty = false;
+                continue;
+            }
             try {
                 Thread.sleep(POLL_INTERVAL_MS);
             } catch (InterruptedException e) {
@@ -293,6 +309,7 @@ public final class RadioChannelReader {
         }
         int rawChannel = parseCurrentChannelIdFromHtStatus(ht.payload);
         int channelId = normalizeToGridChannel(rawChannel);
+        Log.d(TAG, "ht raw channel=" + rawChannel + " -> norm=" + channelId);
         if (channelId < 0) {
             return;
         }
@@ -355,13 +372,19 @@ public final class RadioChannelReader {
         return (high << 4) + low;
     }
 
-    /** 归一化到 0 基信道索引 [0, 29]；无法判断返回 -1。 */
+    /** 归一化到 0 基信道索引 [0, 179]（VR-N76 为 6 组×30 信道的绝对索引）；无法判断返回 -1。 */
     private static int normalizeToGridChannel(int raw) {
+        if (raw >= 0 && raw < TOTAL_CHANNELS) {
+            return raw; // 绝对 0 基
+        }
+        if (raw >= 1 && raw <= TOTAL_CHANNELS) {
+            return raw - 1; // 绝对 1 基
+        }
         if (raw >= 0 && raw < CHANNELS_PER_GROUP) {
-            return raw;
+            return raw; // 组内 0 基（与绝对索引前 30 个重合，保留语义清晰）
         }
         if (raw >= 1 && raw <= CHANNELS_PER_GROUP) {
-            return raw - 1;
+            return raw - 1; // 组内 1 基
         }
         return -1;
     }
