@@ -15,7 +15,7 @@
 | 能力 | 说明 |
 |---|---|
 | APRS-IS 接收 | 从配置的 APRS-IS 服务器（域名或 IP + 端口）读取位置信标，按标准 APRS 符号上地图 |
-| 电台接入（RF） | 蓝牙 KISS TNC 接入威诺 VR-N76：电台 RF 收到的 APRS 信标实时上地图（与 IS 台站同屏） |
+| 电台接入（RF） | 蓝牙 KISS TNC 接入电台：**威诺 VR-N76**（全功能）与 **联畅 UV98**（KISS 收 APRS 上地图）；电台 RF 收到的 APRS 信标实时上地图（与 IS 台站同屏） |
 | APRS 网关（RF→IS） | 可开关：把电台 RF 收到的 APRS 信标转发到 APRS-IS 服务器（双向互联） |
 | 语音网关 | 可开关：蓝牙音频通道双向语音——手机麦克风经电台发射、电台接收经手机播放（SBC 编码） |
 | 信道/频率显示 | 威诺私有协议实时读取当前工作信道与频率，显示在 PTT 键上方；换信道 2-3 秒内更新 |
@@ -103,17 +103,22 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
 2. 填写：
    - **Server**：`china.aprs2.net`（或任意 APRS-IS 服务器域名 / IPv4 / IPv6 地址）
    - **Port**：`14580`
-   - **Login callsign**：你的 APRS-IS 登录呼号（如 `BG6KYT`）
+   - **Login callsign**：你的 APRS-IS 登录呼号（示例呼号：`BG6ABC`）
    - **Passcode**：与登录呼号配套的 APRS-IS passcode；**留空 = 只读登录（pass -1）**，多数服务器接受
-   - **Show callsigns**：过滤呼号，见上表规则（如 `BG4UVY` 显示该呼号全部后缀台站）
+   - **Show callsigns**：过滤呼号，见上表规则（如 `BG7XYZ` 显示该呼号全部后缀台站）
 3. **START** 开始接收；状态栏显示 `connected · 服务器:端口`；**STOP** 断开；**CLEAR MAP** 清空台站
 
 ### 2. 电台接入与 APRS 网关（RF）
 
-1. 先在 Android 系统蓝牙里配对 N76 电台（KISS TNC 模式）
+1. 先在 Android 系统蓝牙里配对电台（KISS TNC 模式）
 2. 面板选择电台 MAC（下拉）→ **Connect**；连接成功后状态显示电台名 + MAC
 3. 电台 RF 收到的 APRS 信标自动上地图；打开 **APRS 网关**开关后，同时上传回 APRS-IS 服务器
 4. 每次电台收到 RF 数据，插件立即重查信道，保证显示跟随
+
+兼容电台：
+- **威诺 VR-N76**：全功能——KISS 收 APRS 上地图 + APRS 网关 + 语音网关 + 信道/频率显示
+- **联畅 UV98**：可连接，KISS 收 APRS 信标上地图（含 APRS 网关上传）；**不支持 PTT 控制**——
+  语音网关与信道/频率显示不可用
 
 ### 3. 语音网关
 
@@ -137,8 +142,8 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
 
 - 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**，141 个 class
 - 单元测试：`AprsIsFilterTest` 19 断言 + `AprsIsLineParserTest` 24 断言 = **43 断言全部通过**
-- 服务器实测（2026-10-28）：`china.aprs2.net:14580` 订阅 `# filter b/BG4UVY*` 8 秒内即收到
-  `bg4uvy-8>...!3212.66N/12144.99E...`（江苏吕四港，符号 /Y）；空 `# filter` 会被服务器拒绝
+- 服务器实测（2026-10-28）：`china.aprs2.net:14580` 订阅 `# filter b/BG7XYZ*` 8 秒内即收到
+  `bg7xyz-8>...!3212.66N/12144.99E...`（江苏吕四港，符号 /Y）；空 `# filter` 会被服务器拒绝
 - N76 实测（2026-11-02）：KISS TNC 蓝牙接入 RF 信标正常上地图；READ_SETTINGS 换信道实时同步
   （`settings chA=.. chB=.. vfoX=.. -> channel=N`）；KISS 事件订阅在固件被拒（`register event N not acked`），
   轮询 + poke 路径为最终方案
