@@ -52,7 +52,10 @@ public final class RadioChannelReader {
     private static final int TOTAL_CHANNELS = CHANNELS_PER_GROUP * GROUP_COUNT;
 
     private static final long POLL_INTERVAL_MS = 3000L;
-    private static final int COMMAND_TIMEOUT_MS = 2000;
+    /** 查询失败后的短退避：通道拥塞（APRS/语音网关全开）时持续快速重试，不冻结。 */
+    private static final long RETRY_DELAY_MS = 800L;
+    /** 命令响应超时：多网关同时开启、蓝牙通道拥塞时响应会变慢，放宽等待。 */
+    private static final int COMMAND_TIMEOUT_MS = 5000;
 
     /** 蓝牙写通道抽象：由 TncBluetoothClient 提供。 */
     public interface ByteSender {
@@ -270,18 +273,20 @@ public final class RadioChannelReader {
     private void pollLoop() {
         registerNotifications();
         while (running) {
+            boolean ok = false;
             try {
-                refreshNow();
+                ok = refreshNow();
             } catch (Exception e) {
                 Log.w(TAG, "refresh failed: " + e.getMessage());
             }
-            // 电台事件通知到达（信道切换等）：跳过休眠立即再刷一轮。
+            // 电台事件/外部 poke 到达：跳过休眠立即再刷一轮。
             if (dirty) {
                 dirty = false;
                 continue;
             }
+            // 本轮查询失败（通道拥塞/超时）：短退避后立即重试，避免信道显示冻结。
             try {
-                Thread.sleep(POLL_INTERVAL_MS);
+                Thread.sleep(ok ? POLL_INTERVAL_MS : RETRY_DELAY_MS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;
@@ -319,22 +324,23 @@ public final class RadioChannelReader {
      * 该命令对固件是"设置读取"，换信道后通常实时应答；GET_HT_STATUS
      * 仅在固件发生状态活动（发射/接收）后才刷新信道号，降级为兜底。
      */
-    private void refreshNow() throws InterruptedException {
+    private boolean refreshNow() throws InterruptedException {
         int channelId = readActiveChannelId();
         if (channelId < 0) {
-            return;
+            return false;
         }
         CommandReply ch = sendCommandSync(
                 BASIC_GROUP, CMD_READ_RF_CH, new byte[]{(byte) channelId});
         if (ch == null || ch.status != STATUS_SUCCESS
                 || ch.payload == null || ch.payload.length < 16) {
-            return;
+            return false;
         }
         ChannelInfo info = parseChannelSummary(ch.payload, channelId);
         String display = buildDisplay(info);
         Log.i(TAG, "channel #" + info.channelId + " '" + info.name
                 + "' rx=" + info.rxFreqMHz + " tx=" + info.txFreqMHz);
         fireDisplay(display);
+        return true;
     }
 
     /**

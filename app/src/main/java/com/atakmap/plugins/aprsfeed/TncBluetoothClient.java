@@ -45,6 +45,11 @@ public final class TncBluetoothClient {
     private volatile UplinkSender uplink;
     private volatile RadioChannelReader channelReader;
     private Thread thread;
+    /** KISS 帧工作队列：读线程只分流字节与识别私有协议响应，帧处理（路由/上传/
+     *  日志）移入独立工作线程，避免 APRS 网络 IO 阻塞读线程导致信道查询超时。 */
+    private final java.util.concurrent.BlockingQueue<String> kissQueue
+            = new java.util.concurrent.LinkedBlockingQueue<>();
+    private volatile Thread kissWorker;
     private volatile boolean connected;
     private volatile BluetoothSocket socket;
     private volatile OutputStream out;
@@ -116,6 +121,9 @@ public final class TncBluetoothClient {
         thread = new Thread(this::runLoop, "APRSFeed-TNC-BT");
         thread.setDaemon(true);
         thread.start();
+        kissWorker = new Thread(this::kissWorkerLoop, "APRSFeed-KISS-W");
+        kissWorker.setDaemon(true);
+        kissWorker.start();
     }
 
     /** Stop and disconnect. Idempotent. Closes the socket immediately so the
@@ -135,6 +143,12 @@ public final class TncBluetoothClient {
             thread.interrupt();
             thread = null;
         }
+        Thread kw = kissWorker;
+        if (kw != null) {
+            kw.interrupt();
+            kissWorker = null;
+        }
+        kissQueue.clear();
     }
 
     private void runLoop() {
@@ -260,11 +274,37 @@ public final class TncBluetoothClient {
         }
     }
 
-    /** A complete KISS frame was decoded into a TNC2 line — route it like APRS-IS. */
+    /**
+     * A complete KISS frame was decoded into a TNC2 line.
+     *
+     * <p>仅入队后立即返回——帧处理（路由/上传/日志）在 {@link #kissWorkerLoop}
+     * 独立工作线程执行。这样 APRS 网络上传的 IO 阻塞不会拖住读线程，
+     * 私有协议（信道查询）响应始终能被及时识别，多网关同时开启时信道显示不冻结。
+     */
     private void handleKissFrame(String line) {
         if (line == null || line.isEmpty()) {
             return;
         }
+        kissQueue.offer(line);
+    }
+
+    private void kissWorkerLoop() {
+        while (!stopRequested.get()) {
+            try {
+                String line = kissQueue.take();
+                processKissLine(line);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                Log.w(TAG, "kiss frame processing failed: " + e.getMessage());
+            }
+        }
+        kissQueue.clear();
+    }
+
+    /** 处理一条 KISS 帧（在工作线程中）：本地路由 + RF→IS 上传 + 日志。 */
+    private void processKissLine(String line) {
         AprsFeedLineRouter.route(line, clientFilter, listener);
         UplinkSender u = uplink;
         if (u != null) {
