@@ -60,10 +60,27 @@ public final class VoiceGateway {
     private volatile boolean speakerBroken;
     private volatile long txBytesSent;
     private volatile long txStartRealtimeMs;
+    /** PTT 按下/松开回调：发射会触发 N76 固件刷新 HT 状态，借此立即重查信道。 */
+    private volatile Runnable pttActivityListener;
 
     public VoiceGateway(BluetoothAudioClient client, LogSink logSink) {
         this.client = client;
         this.logSink = logSink;
+    }
+
+    /** 注册 PTT 活动回调（PTT 按下/松开后触发，供信道读取器立即重查）。 */
+    public void setPttActivityListener(Runnable r) {
+        this.pttActivityListener = r;
+    }
+
+    private void firePttActivity() {
+        Runnable r = pttActivityListener;
+        if (r != null) {
+            try {
+                r.run();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     /** Start the receive path (AudioTrack). The audio client is managed by the
@@ -125,6 +142,7 @@ public final class VoiceGateway {
         txThread = new Thread(this::txLoop, "APRSFeed-TX");
         txThread.setDaemon(true);
         txThread.start();
+        firePttActivity();
     }
 
     /** PTT released: send the stop-transmit control frame. */
@@ -143,6 +161,7 @@ public final class VoiceGateway {
         if (m != null && m.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
             m.stop();
         }
+        firePttActivity();
     }
 
     // ------------------------------------------------------------------

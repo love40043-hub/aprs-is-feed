@@ -595,6 +595,14 @@ public final class AprsIsManager {
         audioClient.configure(mac);
         if (voice == null) {
             voice = new VoiceGateway(audioClient, this::appendLog);
+            // PTT 发射会触发 N76 固件刷新 HT 状态：立即重查当前信道，
+            // 解决"换信道后显示不更新，按 PTT 才更新"的固件行为限制。
+            voice.setPttActivityListener(() -> {
+                RadioChannelReader r = channelReader;
+                if (r != null) {
+                    r.poke();
+                }
+            });
         }
         voice.start();
         audioClient.start();

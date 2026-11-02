@@ -230,6 +230,11 @@ public final class TncBluetoothClient {
                         && channelReader.onRawBytes(java.util.Arrays.copyOf(buf, n))) {
                     continue;
                 }
+                // 收到 KISS RF 数据 = 电台刚完成一次接收，固件 HT 状态新鲜，
+                // 立即重查信道（换信道后固件只在状态活动时才刷新信道号）。
+                if (channelReader != null) {
+                    channelReader.poke();
+                }
                 decoder.feed(buf, n, this::handleKissFrame);
             }
             return false;

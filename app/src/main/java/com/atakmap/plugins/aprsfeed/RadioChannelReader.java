@@ -109,6 +109,17 @@ public final class RadioChannelReader {
         pollThread.start();
     }
 
+    /**
+     * 外部状态活动（收到 KISS RF 数据、PTT 发射等）触发立即重查信道。
+     *
+     * <p>N76 在 KISS TNC 模式下不主动上报信道切换（事件注册被固件拒绝），
+     * GET_HT_STATUS 只在固件发生状态刷新（发射/接收等）后才携带新信道号。
+     * 因此收到这类状态活动的信号时立即置 dirty，轮询线程跳过休眠马上重查。
+     */
+    public void poke() {
+        dirty = true;
+    }
+
     /** 停止轮询并释放挂起的请求。 */
     public synchronized void stop() {
         running = false;
