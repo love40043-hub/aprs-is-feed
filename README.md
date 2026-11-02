@@ -5,6 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
+- 当前版本：**1.1.0**（TPP 发行包：`APRS-IS-Feed-1.1.0-Feed-5.6.0-source-clean.zip`）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -124,6 +125,13 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
 连接 N76 后，PTT 键上方常驻显示当前信道名 + 频率（如 `信道：郑州C4FM 439.175MHz`）。
 通过威诺私有协议 `READ_SETTINGS`（A/B VFO + 活跃位）实时读取，换信道 2-3 秒内更新；
 多网关全开时推送受限，退出插件界面再进入即恢复显示（读链路始终正常）。
+
+## 版本历史
+
+| 版本 | 内容 |
+|---|---|
+| 1.1.0 | 新增：N76 蓝牙 KISS TNC 电台接入（RF 信标上地图）、APRS 网关（RF→IS 上传）、语音网关（蓝牙音频双向）、PTT 上方当前信道/频率显示（READ_SETTINGS 实时同步）；KISS 帧独立工作线程处理（多网关全开读链路不阻塞）、换信道实时显示（poke / READ_SETTINGS / 失败退避重试） |
+| 1.0.x | 纯接收型 APRS-IS 位置信标：服务器自定义（IPv6 优先 + IPv4 回退）、登录呼号/Passcode、呼号过滤、标准 APRS 符号图标、断线重连、过期清理 |
 
 ## 验证记录（1.1.0，本机）
 
