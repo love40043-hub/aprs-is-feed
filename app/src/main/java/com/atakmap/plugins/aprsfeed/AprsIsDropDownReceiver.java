@@ -294,8 +294,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(rfDownlinkBox, matchWrap());
 
         TextView uplinkHint = new TextView(pluginContext);
-        uplinkHint.setText("开启后，蓝牙电台收到的信号经网络连接转发到服务器。"
-                + "需同时启动网络和电台（单向，不回传电台）");
+        uplinkHint.setText("开启网关：为单向，只会 RF--IS；"
+                + "开启双向网关：可以 RF--IS 和 IS--RF");
         uplinkHint.setTextColor(0xFF78909C);
         uplinkHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         uplinkHint.setPadding(0, dp(2), 0, dp(10));
