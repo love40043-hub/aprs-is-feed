@@ -173,20 +173,15 @@ public final class AprsIsManager {
             int rangeKm = AprsIsPrefs.getRangeKm(context);
             double centerLat = Double.NaN;
             double centerLon = Double.NaN;
-            if (rangeKm > 0 && mapView != null) {
-                com.atakmap.coremap.maps.coords.GeoPointMetaData centre =
-                        mapView.getCenterPoint();
-                if (centre != null && centre.get() != null) {
-                    centerLat = centre.get().getLatitude();
-                    centerLon = centre.get().getLongitude();
-                }
+            com.atakmap.coremap.maps.coords.GeoPoint centre = resolveFilterCentre();
+            if (centre != null) {
+                centerLat = centre.getLatitude();
+                centerLon = centre.getLongitude();
             }
-            if (rangeKm > 0 && (Double.isNaN(centerLat) || Double.isNaN(centerLon)
-                    || (centerLat == 0.0 && centerLon == 0.0))) {
-                // 地图中心无效（未初始化/0,0）：不把范围过滤误设到几内亚湾，
-                // 否则本地台站会全部收不到。改为只发呼号白名单（或全量）。
-                appendLog("范围过滤未启用：地图中心无效（未初始化或 0,0）—"
-                        + " 拖动地图到目标区域后重新连接，或清空范围");
+            if (rangeKm > 0 && centre == null) {
+                // 设置了范围但无自己位置：初始即暂停读取，待定位后由轮询自动恢复
+                client.setCentreValid(false);
+                appendLog("等待 ATAK 自身定位…（未定位前暂停读取网络数据）");
             }
             String serverFilter = AprsIsPrefs.buildServerFilter(
                     calls, rangeKm, centerLat, centerLon);
@@ -228,12 +223,14 @@ public final class AprsIsManager {
     // ---------------------------------------------------------------------
     // Map-centre-following server filter
     // ---------------------------------------------------------------------
-    // The APRS-IS range filter is installed at connect time with the map
-    // centre as its origin. ATAK's MapView exposes no "centre moved" listener
-    // in this SDK, so we poll every 2s while running and re-send
-    // `# filter r/lat/lon/range` whenever the centre has moved noticeably.
-    // Threshold ≈ 0.005° (≈0.5km at the equator) so tiny pans/zooms do not
-    // spam the server; the next connect still re-installs a fresh filter.
+    // The APRS-IS range filter is installed at connect time with the ATAK
+    // self position as its origin. ATAK's MapView exposes no "position moved"
+    // listener in this SDK, so we poll every 2s while running and re-send
+    // `# filter r/lat/lon/range` whenever the self position has moved
+    // noticeably. Threshold ≈ 0.005° (≈0.5km at the equator) so tiny
+    // GPS jitter does not spam the server; the next connect still
+    // re-installs a fresh filter. Without a self position the feed is
+    // gated OFF (no server data consumed) until one appears.
 
     private Thread filterWatcher;
     private volatile boolean filterWatchRun;
@@ -254,7 +251,7 @@ public final class AprsIsManager {
                 }
                 if (filterWatchRun && client != null && client.isConnected()
                         && mapView != null) {
-                    followMapCentre();
+                    followSelfPosition();
                 }
             }
         }, "aprsfeed-filter-watcher");
@@ -271,23 +268,41 @@ public final class AprsIsManager {
         }
     }
 
-    /** Re-sends the range filter with the current map centre when it has moved. */
-    private void followMapCentre() {
+    private long lastNoCentreLogMs;
+
+    /**
+     * Self-position watcher: the range filter centre is the ATAK self position.
+     * Without a self position the feed is gated OFF (no server data consumed);
+     * once a position exists the feed resumes and the range filter follows it.
+     */
+    private void followSelfPosition() {
+        com.atakmap.coremap.maps.coords.GeoPoint centre = resolveFilterCentre();
         int rangeKm = AprsIsPrefs.getRangeKm(context);
+        if (centre == null) {
+            if (rangeKm <= 0) {
+                // 范围留空/0 = 不限：无需圆心，照常读取
+                client.setCentreValid(true);
+                return;
+            }
+            // 设置了范围但无自己位置：暂停读取，待定位后自动恢复
+            client.setCentreValid(false);
+            long now = System.currentTimeMillis();
+            if (now - lastNoCentreLogMs > 30000) {
+                lastNoCentreLogMs = now;
+                appendLog("等待 ATAK 自身定位…（未定位前暂停读取网络数据）");
+            }
+            return;
+        }
+        client.setCentreValid(true);
         if (rangeKm <= 0) {
             return; // 范围留空/0 = 不限，无圆心可跟
         }
-        com.atakmap.coremap.maps.coords.GeoPointMetaData centre =
-                mapView.getCenterPoint();
-        if (centre == null || centre.get() == null) {
-            return;
-        }
-        double lat = centre.get().getLatitude();
-        double lon = centre.get().getLongitude();
+        double lat = centre.getLatitude();
+        double lon = centre.getLongitude();
         if (!Double.isNaN(filterCenterLat)
                 && Math.abs(lat - filterCenterLat) < 0.005
                 && Math.abs(lon - filterCenterLon) < 0.005) {
-            return; // 中心未明显移动
+            return; // 自身位置未明显移动
         }
         java.util.List<String> calls = AprsIsPrefs.getFilterCalls(context);
         String sf = AprsIsPrefs.buildServerFilter(calls, rangeKm, lat, lon);
@@ -297,9 +312,26 @@ public final class AprsIsManager {
         if (client.sendLine("# filter " + sf)) {
             filterCenterLat = lat;
             filterCenterLon = lon;
-            Log.i(TAG, "server filter follows map centre: " + sf);
-            appendLog("服务器过滤已跟随地图中心: " + sf);
+            Log.i(TAG, "server filter follows self position: " + sf);
+            appendLog("服务器过滤已跟随自身位置: " + sf);
         }
+    }
+
+    /**
+     * Range filter origin: ATAK 自己位置（SelfMarker）—— 以人为圆心，人走
+     * 圆心跟着走。无自己位置返回 null：范围过滤不启用，且读取暂停等待定位。
+     */
+    private com.atakmap.coremap.maps.coords.GeoPoint resolveFilterCentre() {
+        if (mapView != null) {
+            com.atakmap.android.maps.Marker self = mapView.getSelfMarker();
+            if (self != null) {
+                com.atakmap.coremap.maps.coords.GeoPoint p = self.getClickPoint();
+                if (p != null) {
+                    return p;
+                }
+            }
+        }
+        return null;
     }
 
     /** Remove all displayed stations immediately (panel "Clear Map" action). */

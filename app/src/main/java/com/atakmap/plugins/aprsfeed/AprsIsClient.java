@@ -76,6 +76,9 @@ public final class AprsIsClient {
     private volatile AprsIsFilter clientFilter = new AprsIsFilter(java.util.Collections.emptyList());
     /** Master receive switch — when OFF the client consumes NO server data lines. */
     private volatile boolean receiveEnabled = true;
+    /** Range-filter gate: when the ATAK self position is missing the feed is
+     *  paused (no data lines consumed) until a position becomes available. */
+    private volatile boolean centreValid = true;
     private final Listener listener;
     private Thread thread;
     private volatile boolean connected;
@@ -116,6 +119,12 @@ public final class AprsIsClient {
     /** Toggles the master receive switch (thread-safe, applied on the next line). */
     public void setReceiveEnabled(boolean on) {
         receiveEnabled = on;
+    }
+
+    /** Gate for the range filter: with no ATAK self position the feed stays
+     *  paused (no server data consumed) until a position is available. */
+    public void setCentreValid(boolean valid) {
+        centreValid = valid;
     }
 
     /** Start the reader thread. Idempotent. */
@@ -220,9 +229,10 @@ public final class AprsIsClient {
                     fireLog(line);
                     continue;
                 }
-                // Master receive switch: when OFF, consume nothing the server
-                // pushes (no map display, no data LOG). Connection stays up.
-                if (!receiveEnabled) {
+                // Master receive switch + range gate: when OFF / no self position,
+                // consume nothing the server pushes (no map display, no data LOG).
+                // Connection stays up.
+                if (!receiveEnabled || !centreValid) {
                     continue;
                 }
                 handleLine(line);
