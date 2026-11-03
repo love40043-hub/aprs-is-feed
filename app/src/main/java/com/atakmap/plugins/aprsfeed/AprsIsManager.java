@@ -188,6 +188,7 @@ public final class AprsIsManager {
             client.setReceiveEnabled(receiveEnabled);
             display.startSweeper();
             client.start();
+            startFilterWatcher();
             running = true;
             lastStatus = "starting · " + server + ":" + port
                     + " · filter: " + filter.describe()
@@ -207,6 +208,7 @@ public final class AprsIsManager {
     /** Stop the feed; stations already on the map stay until they age out. */
     public synchronized void stop() {
         running = false;
+        stopFilterWatcher();
         if (client != null) {
             client.stop();
         }
@@ -214,6 +216,83 @@ public final class AprsIsManager {
         appendLog(">>> stop");
         publishStatus();
         Log.i(TAG, "stopped");
+    }
+
+    // ---------------------------------------------------------------------
+    // Map-centre-following server filter
+    // ---------------------------------------------------------------------
+    // The APRS-IS range filter is installed at connect time with the map
+    // centre as its origin. ATAK's MapView exposes no "centre moved" listener
+    // in this SDK, so we poll every 2s while running and re-send
+    // `# filter r/lat/lon/range` whenever the centre has moved noticeably.
+    // Threshold ≈ 0.005° (≈0.5km at the equator) so tiny pans/zooms do not
+    // spam the server; the next connect still re-installs a fresh filter.
+
+    private Thread filterWatcher;
+    private volatile boolean filterWatchRun;
+    private volatile double filterCenterLat = Double.NaN;
+    private volatile double filterCenterLon = Double.NaN;
+
+    private void startFilterWatcher() {
+        if (filterWatcher != null && filterWatcher.isAlive()) {
+            return;
+        }
+        filterWatchRun = true;
+        filterWatcher = new Thread(() -> {
+            while (filterWatchRun) {
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                if (filterWatchRun && client != null && client.isConnected()
+                        && mapView != null) {
+                    followMapCentre();
+                }
+            }
+        }, "aprsfeed-filter-watcher");
+        filterWatcher.setDaemon(true);
+        filterWatcher.start();
+    }
+
+    private void stopFilterWatcher() {
+        filterWatchRun = false;
+        Thread t = filterWatcher;
+        if (t != null) {
+            t.interrupt();
+            filterWatcher = null;
+        }
+    }
+
+    /** Re-sends the range filter with the current map centre when it has moved. */
+    private void followMapCentre() {
+        int rangeKm = AprsIsPrefs.getRangeKm(context);
+        if (rangeKm <= 0) {
+            return; // 范围留空/0 = 不限，无圆心可跟
+        }
+        com.atakmap.coremap.maps.coords.GeoPointMetaData centre =
+                mapView.getCenterPoint();
+        if (centre == null || centre.get() == null) {
+            return;
+        }
+        double lat = centre.get().getLatitude();
+        double lon = centre.get().getLongitude();
+        if (!Double.isNaN(filterCenterLat)
+                && Math.abs(lat - filterCenterLat) < 0.005
+                && Math.abs(lon - filterCenterLon) < 0.005) {
+            return; // 中心未明显移动
+        }
+        java.util.List<String> calls = AprsIsPrefs.getFilterCalls(context);
+        String sf = AprsIsPrefs.buildServerFilter(calls, rangeKm, lat, lon);
+        if (sf.isEmpty()) {
+            return;
+        }
+        if (client.sendLine("# filter " + sf)) {
+            filterCenterLat = lat;
+            filterCenterLon = lon;
+            Log.i(TAG, "server filter follows map centre: " + sf);
+            appendLog("服务器过滤已跟随地图中心: " + sf);
+        }
     }
 
     /** Remove all displayed stations immediately (panel "Clear Map" action). */
