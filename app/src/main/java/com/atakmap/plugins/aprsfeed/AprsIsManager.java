@@ -115,6 +115,13 @@ public final class AprsIsManager {
         this.hideApfm = AprsIsPrefs.getHideApfm(context);
         this.uplinkEnabled = AprsIsPrefs.getUplinkEnabled(context);
         this.receiveEnabled = AprsIsPrefs.getReceiveEnabled(context);
+        this.digiEnabled = AprsIsPrefs.getDigiEnabled(context);
+        if (digiEnabled) {
+            String call = AprsIsPrefs.getDigiCall(context);
+            if (call != null && !call.trim().isEmpty()) {
+                digi = new AprsDigi(call);
+            }
+        }
     }
 
     /** True when the manager is running (user pressed Start). */
@@ -241,6 +248,10 @@ public final class AprsIsManager {
             AprsIsFilter filter = new AprsIsFilter(calls);
             tnc.configure(mac, filter);
             tnc.setUplink(this::forwardUplink);
+            // RF→RF 中继：中继引擎挂到 TNC 的 kiss worker（解码帧先过中继）。
+            if (digiEnabled && digi != null && digi.isEnabled()) {
+                tnc.setDigiRelay(this::relayDigi);
+            }
             // 信道读取器挂在 TNC 的 SPP 通道上（同一连接、帧分流）。
             if (channelReader == null) {
                 channelReader = new RadioChannelReader(
@@ -275,6 +286,7 @@ public final class AprsIsManager {
         stopTnc();
         stopChannelReader();
         stopVoice();
+        digi = null;
         if (display != null) {
             display.dispose();
             display = null;
@@ -307,6 +319,8 @@ public final class AprsIsManager {
     private volatile boolean uplinkEnabled;
     private volatile boolean receiveEnabled;
     private volatile boolean uplinkVerifiedWarned;
+    private volatile AprsDigi digi;
+    private volatile boolean digiEnabled;
 
     public interface StatusListener {
         void onStatus(String status);
@@ -528,6 +542,96 @@ public final class AprsIsManager {
         }
         return path.isEmpty() ? src + ">" + dst + info
                 : src + ">" + dst + "," + path + info;
+    }
+
+    // ---------------------------------------------------------------------
+    // RF→RF digipeater: single-channel relay on the radio's current channel
+    // ---------------------------------------------------------------------
+
+    /** True when the APRS 中继 switch is on (and a callsign is configured). */
+    public boolean isDigiEnabled() {
+        return digiEnabled && digi != null && digi.isEnabled();
+    }
+
+    /**
+     * Toggle the RF→RF digipeater from the 设置 panel.
+     *
+     * <p>Requires a digi callsign — with an empty callsign the relay stays
+     * disabled and a LOG hint is shown. The digi and the voice gateway share
+     * the same transmitter, so enabling the digi automatically disables the
+     * voice gateway.</p>
+     */
+    public void setDigiEnabled(boolean on) {
+        digiEnabled = on;
+        AprsIsPrefs.setDigiEnabled(context, on);
+        if (on) {
+            String call = AprsIsPrefs.getDigiCall(context);
+            if (call == null || call.trim().isEmpty()) {
+                digiEnabled = false;
+                AprsIsPrefs.setDigiEnabled(context, false);
+                appendLog("中继：未设置中继呼号 — 请在“设置”填写中继呼号后开启");
+                return;
+            }
+            if (digi == null) {
+                digi = new AprsDigi(call);
+            } else {
+                digi.setOwnCall(call);
+            }
+            // 与语音网关共用发射机：开中继自动关语音网关。
+            if (AprsIsPrefs.getVoiceEnabled(context)) {
+                AprsIsPrefs.setVoiceEnabled(context, false);
+                stopVoice();
+                appendLog("中继与语音网关共用发射机 — 已自动关闭语音网关");
+            }
+            if (tnc != null) {
+                tnc.setDigiRelay(this::relayDigi);
+            }
+            appendLog(">>> APRS 中继: 开（呼号 " + digi.getOwnCall() + "）");
+            Log.i(TAG, "digi enabled call=" + digi.getOwnCall());
+        } else {
+            if (tnc != null) {
+                tnc.setDigiRelay(null);
+            }
+            appendLog(">>> APRS 中继: 关");
+            Log.i(TAG, "digi disabled");
+        }
+    }
+
+    /**
+     * Digi callsign changed in the 设置 panel (auto-saved on every keystroke):
+     * refresh the engine live; clearing the callsign disables the relay.
+     */
+    public void setDigiCall(String call) {
+        AprsIsPrefs.setDigiCall(context, call);
+        String c = call != null ? call.trim().toUpperCase(java.util.Locale.US) : "";
+        if (digi != null) {
+            digi.setOwnCall(c);
+        }
+        if (digiEnabled && c.isEmpty()) {
+            digiEnabled = false;
+            AprsIsPrefs.setDigiEnabled(context, false);
+            if (tnc != null) {
+                tnc.setDigiRelay(null);
+            }
+            appendLog("中继呼号已清空 — 中继已停用");
+        }
+    }
+
+    /**
+     * DigiRelay implementation (called on the TNC kiss worker thread for every
+     * decoded radio frame). Skips relaying while a voice PTT transmission is
+     * in progress — the radio has a single transmitter.
+     */
+    private String relayDigi(String line) {
+        AprsDigi d = digi;
+        if (d == null || !d.isEnabled()) {
+            return null;
+        }
+        VoiceGateway v = voice;
+        if (v != null && v.isTransmitting()) {
+            return null;
+        }
+        return d.relay(line);
     }
 
     // ---------------------------------------------------------------------

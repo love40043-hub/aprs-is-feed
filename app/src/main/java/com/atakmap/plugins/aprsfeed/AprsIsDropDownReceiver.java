@@ -64,6 +64,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox hideApfmBox;
     private CheckBox uplinkBox;
     private CheckBox voiceBox;
+    private CheckBox digiBox;
+    private EditText digiCallField;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -118,6 +120,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncApfmBox();
         syncUplinkBox();
         syncVoiceBox();
+        syncDigiBox();
         syncReceiveBox();
         syncBtToggleButton();
         // Restore any buffered LOG lines into the (rebuilt) window — without
@@ -294,6 +297,41 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         voiceHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(voiceHint, matchWrap());
 
+        // APRS 中继：RF→RF digipeater（单信道，收当前信道转当前信道）。
+        // 与语音网关共用发射机 —— 开启时自动关闭语音网关（manager 内处理）。
+        digiBox = new CheckBox(pluginContext);
+        digiBox.setText("APRS 中继（电台收到 → 同信道再发射）");
+        digiBox.setTextColor(0xFFCCCCCC);
+        digiBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        digiBox.setPadding(0, dp(2), 0, dp(2));
+        digiBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setDigiEnabled(checked);
+                if (checked && !manager.isDigiEnabled()) {
+                    syncDigiBox(); // 未设置呼号 → 回弹（LOG 里已提示原因）
+                }
+            }
+        });
+        root.addView(digiBox, matchWrap());
+
+        root.addView(buildLabel("中继呼号（必填，空则中继不生效）"), matchWrap());
+        digiCallField = buildEditText("", InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        autoSave(digiCallField, (ctx, s) -> {
+            if (manager != null) {
+                manager.setDigiCall(s);
+            }
+        });
+        root.addView(digiCallField, matchWrap());
+
+        TextView digiHint = new TextView(pluginContext);
+        digiHint.setText("标准中继：只转发 WIDE1-1 或含本台呼号的包，自动加本台呼号路径"
+                + "并防回环。开启后自动关闭语音网关（共用发射机）。");
+        digiHint.setTextColor(0xFF78909C);
+        digiHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        digiHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(digiHint, matchWrap());
+
         // Range filter (km, centred on the current map view)
         root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
         rangeField = buildEditText(AprsIsPrefs.DEFAULT_RANGE_KM,
@@ -348,7 +386,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         TextView subtitle = new TextView(pluginContext);
         subtitle.setText("APRS-IS 网络收发 · 蓝牙电台 KISS TNC · "
-                + "语音双向与 PTT 远程发射 · RF→IS 网关");
+                + "语音双向与 PTT 远程发射 · RF→IS 网关 · APRS 中继");
         subtitle.setTextColor(LABEL_COLOR);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         subtitle.setPadding(0, dp(2), 0, dp(10));
@@ -364,7 +402,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         TextView settingsHint = new TextView(pluginContext);
         settingsHint.setText("网络设置：服务器 / 端口 / 登录呼号 / 验证码 / "
-                + "显示呼号过滤 / 屏蔽 FMO / 范围");
+                + "显示呼号过滤 / 屏蔽 FMO / 范围 / APRS 中继");
         settingsHint.setTextColor(0xFF78909C);
         settingsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         settingsHint.setPadding(0, dp(2), 0, dp(10));
@@ -620,6 +658,28 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
     }
 
+    /** Syncs the APRS 中继 checkbox with the SAVED setting (reflects the
+     * saved switch, not the runtime TNC state). */
+    private void syncDigiBox() {
+        if (digiBox == null) {
+            return;
+        }
+        boolean checked = AprsIsPrefs.getDigiEnabled(pluginContext);
+        if (digiBox.isChecked() == checked) {
+            return;
+        }
+        digiBox.setOnCheckedChangeListener(null);
+        digiBox.setChecked(checked);
+        digiBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setDigiEnabled(c);
+                if (c && !manager.isDigiEnabled()) {
+                    syncDigiBox(); // 未设置呼号 → 回弹
+                }
+            }
+        });
+    }
+
     // ---------------------------------------------------------------------
     // Bluetooth TNC (radio) — device picker + single connect/disconnect toggle
     // ---------------------------------------------------------------------
@@ -823,6 +883,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         rangeField.setText(rawRange != null && !rawRange.isEmpty()
                 ? rawRange : (rangeKm > 0 ? String.valueOf(rangeKm)
                 : AprsIsPrefs.DEFAULT_RANGE_KM));
+        if (digiCallField != null) {
+            digiCallField.setText(AprsIsPrefs.getDigiCall(ctx));
+        }
     }
 
     @Override

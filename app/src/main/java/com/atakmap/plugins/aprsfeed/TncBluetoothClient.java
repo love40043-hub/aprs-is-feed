@@ -44,6 +44,7 @@ public final class TncBluetoothClient {
             java.util.Collections.emptyList());
     private volatile UplinkSender uplink;
     private volatile RadioChannelReader channelReader;
+    private volatile DigiRelay digiRelay;
     private Thread thread;
     /** KISS 帧工作队列：读线程只分流字节与识别私有协议响应，帧处理（路由/上传/
      *  日志）移入独立工作线程，避免 APRS 网络 IO 阻塞读线程导致信道查询超时。 */
@@ -58,6 +59,13 @@ public final class TncBluetoothClient {
     public interface UplinkSender {
         /** Return true when the line was forwarded (or deliberately skipped). */
         boolean send(String line);
+    }
+
+    /** RF→RF digipeater hook: called on the kiss worker thread for every
+     *  decoded radio frame; return an updated TNC2 line to relay it back out
+     *  over RF, or {@code null} to not relay. */
+    public interface DigiRelay {
+        String relay(String line);
     }
 
     public TncBluetoothClient(AprsIsClient.Listener listener) {
@@ -79,6 +87,11 @@ public final class TncBluetoothClient {
     /** 挂接电台私有控制协议读取器（信道/频率查询）。同一 SPP 通道分流使用。 */
     public void setChannelReader(RadioChannelReader channelReader) {
         this.channelReader = channelReader;
+    }
+
+    /** 挂接（或清除）RF→RF 中继引擎；每个解码的电台帧都会先经过它。 */
+    public void setDigiRelay(DigiRelay digiRelay) {
+        this.digiRelay = digiRelay;
     }
 
     /**
@@ -303,9 +316,20 @@ public final class TncBluetoothClient {
         kissQueue.clear();
     }
 
-    /** 处理一条 KISS 帧（在工作线程中）：本地路由 + RF→IS 上传 + 日志。 */
+    /** 处理一条 KISS 帧（在工作线程中）：本地路由 + RF→RF 中继 + RF→IS 上传 + 日志。 */
     private void processKissLine(String line) {
         AprsFeedLineRouter.route(line, clientFilter, listener);
+        // RF→RF 中继：digi 引擎决定是否转发；转发时重编码为 KISS 帧，同信道发射。
+        DigiRelay dr = digiRelay;
+        if (dr != null) {
+            String out = dr.relay(line);
+            if (out != null && !out.equals(line)) {
+                byte[] kiss = com.atakmap.plugins.aprsfeed.ax25.KissEncoder.encode(out);
+                if (kiss != null && sendRawBytes(kiss)) {
+                    fireLog("中继 → " + out);
+                }
+            }
+        }
         UplinkSender u = uplink;
         if (u != null) {
             u.send(line);

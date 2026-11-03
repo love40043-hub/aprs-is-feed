@@ -73,6 +73,12 @@ public final class VoiceGateway {
         this.pttActivityListener = r;
     }
 
+    /** True while a voice PTT transmission is in progress (shared transmitter
+     *  with the digipeater — the digi must not key up at the same time). */
+    public boolean isTransmitting() {
+        return transmitting.get();
+    }
+
     private void firePttActivity() {
         Runnable r = pttActivityListener;
         if (r != null) {

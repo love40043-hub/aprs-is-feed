@@ -36,6 +36,11 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_UPLINK = "aprsfeed_uplink";
     /** Voice gateway (Bluetooth audio channel + PTT button) master switch. */
     public static final String PREF_APRSIS_VOICE = "aprsfeed_voice";
+    /** RF→RF digipeater master switch (single-channel relay: receive on the
+     *  radio's current channel, retransmit on the same channel). Default OFF. */
+    public static final String PREF_APRSIS_DIGI = "aprsfeed_digi";
+    /** Digipeater callsign — REQUIRED; relaying stays disabled while empty. */
+    public static final String PREF_APRSIS_DIGI_CALL = "aprsfeed_digi_call";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -355,6 +360,26 @@ public final class AprsIsPrefs {
 
     public static void setVoiceEnabled(Context context, boolean on) {
         set(context, PREF_APRSIS_VOICE, String.valueOf(on));
+    }
+
+    /** APRS 中继开关（RF→RF 单信道 digipeater）。默认关。 */
+    public static boolean getDigiEnabled(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_DIGI, "false"));
+    }
+
+    public static void setDigiEnabled(Context context, boolean on) {
+        set(context, PREF_APRSIS_DIGI, String.valueOf(on));
+    }
+
+    /** 中继呼号（必填）：空值 = 中继不生效。存储为大写。 */
+    public static String getDigiCall(Context context) {
+        String s = get(context, PREF_APRSIS_DIGI_CALL, "");
+        return s != null ? s.trim().toUpperCase(Locale.US) : "";
+    }
+
+    public static void setDigiCall(Context context, String call) {
+        set(context, PREF_APRSIS_DIGI_CALL,
+                call != null ? call.trim().toUpperCase(Locale.US) : "");
     }
 
     // ---------------------------------------------------------------------
