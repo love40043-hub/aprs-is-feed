@@ -318,20 +318,38 @@ public final class AprsIsManager {
     }
 
     /**
-     * Range filter origin: ATAK 自己位置（SelfMarker）—— 以人为圆心，人走
-     * 圆心跟着走。无自己位置返回 null：范围过滤不启用，且读取暂停等待定位。
+     * Range filter origin: ATAK 自己位置 —— 以人为圆心，人走圆心跟着走。
+     * 用 MapView.getPointWithElevation()（self position，精简版 main.jar 里
+     * SelfMarker.getClickPoint() 不更新，不可用）。坐标无效（NaN/0,0）视为
+     * 未定位，返回 null：范围过滤不启用，且读取暂停等待定位。
      */
     private com.atakmap.coremap.maps.coords.GeoPoint resolveFilterCentre() {
-        if (mapView != null) {
-            com.atakmap.android.maps.Marker self = mapView.getSelfMarker();
-            if (self != null) {
-                com.atakmap.coremap.maps.coords.GeoPoint p = self.getClickPoint();
-                if (p != null) {
-                    return p;
+        if (mapView == null) {
+            return null;
+        }
+        com.atakmap.coremap.maps.coords.GeoPoint p = null;
+        try {
+            com.atakmap.coremap.maps.coords.GeoPointMetaData self =
+                    mapView.getPointWithElevation();
+            if (self != null && self.get() != null) {
+                p = self.get();
+            }
+        } catch (Exception ignored) {
+        }
+        if (p == null) {
+            com.atakmap.android.maps.Marker m = mapView.getSelfMarker();
+            if (m != null) {
+                try {
+                    p = m.getClickPoint();
+                } catch (Exception ignored) {
                 }
             }
         }
-        return null;
+        if (p == null || Double.isNaN(p.getLatitude()) || Double.isNaN(p.getLongitude())
+                || (p.getLatitude() == 0.0 && p.getLongitude() == 0.0)) {
+            return null;
+        }
+        return p;
     }
 
     /** Remove all displayed stations immediately (panel "Clear Map" action). */
