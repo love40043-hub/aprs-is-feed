@@ -27,8 +27,9 @@ public final class AprsCotInjector {
 
     private static final String TAG = "AprsCotInjector";
 
-    /** 同呼号两次注入的最短间隔（毫秒），APRS 信标典型周期 ≥ 30s，60s 足够防刷屏。 */
-    private static final long THROTTLE_MS = 60_000L;
+    /** 同呼号两次注入的最短间隔（毫秒）：30 秒。位置更新更跟手；密集信标
+     *  环境下 60 秒更省流量，改这里即可。 */
+    private static final long THROTTLE_MS = 30_000L;
 
     /** 节流表上限：超过即清空重来（与台站表同量级，内存可忽略）。 */
     private static final int MAX_ENTRIES = 512;
