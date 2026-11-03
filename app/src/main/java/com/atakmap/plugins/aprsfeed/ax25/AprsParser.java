@@ -313,7 +313,10 @@ public class AprsParser {
         }
         long latVal = base91ToLong(head.substring(1, 5));
         long lonVal = base91ToLong(head.substring(5, 9));
-        if (latVal < 0 || lonVal < 0) {
+        // Validity ranges: lat 0..380926 (90°), lon 0..190463 (180°). Rejecting
+        // out-of-range garbage keeps corrupt RF/IGate lines from painting
+        // phantom stations at absurd coordinates on the map.
+        if (latVal < 0 || lonVal < 0 || latVal > 380926 || lonVal > 190463) {
             return null;
         }
         AprsPosition pos = new AprsPosition();

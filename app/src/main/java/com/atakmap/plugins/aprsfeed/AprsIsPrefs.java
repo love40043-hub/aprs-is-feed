@@ -494,6 +494,7 @@ public final class AprsIsPrefs {
             }
         }
         if (rangeKm > 0 && !Double.isNaN(centerLat) && !Double.isNaN(centerLon)
+                && !(centerLat == 0.0 && centerLon == 0.0)
                 && centerLat >= -90 && centerLat <= 90
                 && centerLon >= -180 && centerLon <= 180) {
             if (sb.length() > 0) {

@@ -171,8 +171,8 @@ public final class AprsIsManager {
             List<String> calls = AprsIsPrefs.getFilterCalls(context);
             AprsIsFilter filter = new AprsIsFilter(calls);
             int rangeKm = AprsIsPrefs.getRangeKm(context);
-            double centerLat = 0;
-            double centerLon = 0;
+            double centerLat = Double.NaN;
+            double centerLon = Double.NaN;
             if (rangeKm > 0 && mapView != null) {
                 com.atakmap.coremap.maps.coords.GeoPointMetaData centre =
                         mapView.getCenterPoint();
@@ -180,6 +180,13 @@ public final class AprsIsManager {
                     centerLat = centre.get().getLatitude();
                     centerLon = centre.get().getLongitude();
                 }
+            }
+            if (rangeKm > 0 && (Double.isNaN(centerLat) || Double.isNaN(centerLon)
+                    || (centerLat == 0.0 && centerLon == 0.0))) {
+                // 地图中心无效（未初始化/0,0）：不把范围过滤误设到几内亚湾，
+                // 否则本地台站会全部收不到。改为只发呼号白名单（或全量）。
+                appendLog("范围过滤未启用：地图中心无效（未初始化或 0,0）—"
+                        + " 拖动地图到目标区域后重新连接，或清空范围");
             }
             String serverFilter = AprsIsPrefs.buildServerFilter(
                     calls, rangeKm, centerLat, centerLon);
