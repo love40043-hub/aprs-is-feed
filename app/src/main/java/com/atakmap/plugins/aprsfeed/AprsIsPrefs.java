@@ -37,10 +37,9 @@ public final class AprsIsPrefs {
     /** Voice gateway (Bluetooth audio channel + PTT button) master switch. */
     public static final String PREF_APRSIS_VOICE = "aprsfeed_voice";
     /** RF→RF digipeater master switch (single-channel relay: receive on the
-     *  radio's current channel, retransmit on the same channel). Default OFF. */
+     *  radio's current channel, retransmit on the same channel). Default OFF.
+     *  The digi uses the login callsign (PREF_APRSIS_LOGIN) as its own call. */
     public static final String PREF_APRSIS_DIGI = "aprsfeed_digi";
-    /** Digipeater callsign — REQUIRED; relaying stays disabled while empty. */
-    public static final String PREF_APRSIS_DIGI_CALL = "aprsfeed_digi_call";
     /** Keep the voice gateway running when the digi is switched on (default OFF
      *  = the digi auto-disables the voice gateway, shared transmitter). */
     public static final String PREF_APRSIS_DIGI_COEXIST = "aprsfeed_digi_coexist";
@@ -372,17 +371,6 @@ public final class AprsIsPrefs {
 
     public static void setDigiEnabled(Context context, boolean on) {
         set(context, PREF_APRSIS_DIGI, String.valueOf(on));
-    }
-
-    /** 中继呼号（必填）：空值 = 中继不生效。存储为大写。 */
-    public static String getDigiCall(Context context) {
-        String s = get(context, PREF_APRSIS_DIGI_CALL, "");
-        return s != null ? s.trim().toUpperCase(Locale.US) : "";
-    }
-
-    public static void setDigiCall(Context context, String call) {
-        set(context, PREF_APRSIS_DIGI_CALL,
-                call != null ? call.trim().toUpperCase(Locale.US) : "");
     }
 
     /** 强制开启语音网关：勾选后开中继不再自动关闭语音网关。默认关（现状强互斥）。 */

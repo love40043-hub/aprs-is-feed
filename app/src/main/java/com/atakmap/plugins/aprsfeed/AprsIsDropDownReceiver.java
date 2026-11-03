@@ -65,7 +65,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox uplinkBox;
     private CheckBox voiceBox;
     private CheckBox digiBox;
-    private EditText digiCallField;
     private CheckBox digiCoexistBox;
     private TextView statusView;
     private Button toggleButton;
@@ -202,11 +201,16 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         autoSave(portField, AprsIsPrefs::setPort);
         root.addView(portField, matchWrap());
 
-        // Login callsign
-        root.addView(buildLabel("登录呼号（APRS-IS 用户）"), matchWrap());
+        // Login callsign — also used as the APRS digipeater callsign.
+        root.addView(buildLabel("呼号（APRS-IS 登录 · APRS 中继呼号）"), matchWrap());
         loginField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        autoSave(loginField, AprsIsPrefs::setLoginCall);
+        autoSave(loginField, (ctx, s) -> {
+            AprsIsPrefs.setLoginCall(ctx, s);
+            if (manager != null) {
+                manager.refreshDigiCall();
+            }
+        });
         root.addView(loginField, matchWrap());
 
         // Passcode
@@ -299,20 +303,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         voiceHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(voiceHint, matchWrap());
 
-        // 强制开启语音网关（在语音网关后面）：勾选后开中继不再自动关闭语音网关。
-        // 与语音网关共用发射机 —— 运行时仍 PTT 优先，中继在语音发射期间自动跳过。
-        digiCoexistBox = new CheckBox(pluginContext);
-        digiCoexistBox.setText("强制开启语音网关（开中继时不自动关闭，需设备性能较好）");
-        digiCoexistBox.setTextColor(0xFFCCCCCC);
-        digiCoexistBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        digiCoexistBox.setPadding(0, dp(2), 0, dp(10));
-        digiCoexistBox.setOnCheckedChangeListener((b, checked) -> {
-            if (manager != null) {
-                manager.setDigiCoexist(checked);
-            }
-        });
-        root.addView(digiCoexistBox, matchWrap());
-
         // APRS 中继：RF→RF digipeater（单信道，收当前信道转当前信道）。
         // 与语音网关共用发射机 —— 开启时自动关闭语音网关（manager 内处理）。
         digiBox = new CheckBox(pluginContext);
@@ -339,23 +329,27 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         digiNote.setPadding(0, dp(2), 0, dp(4));
         root.addView(digiNote, matchWrap());
 
-        root.addView(buildLabel("中继呼号（必填，空则中继不生效）"), matchWrap());
-        digiCallField = buildEditText("", InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        autoSave(digiCallField, (ctx, s) -> {
-            if (manager != null) {
-                manager.setDigiCall(s);
-            }
-        });
-        root.addView(digiCallField, matchWrap());
-
         TextView digiHint = new TextView(pluginContext);
         digiHint.setText("标准中继：只转发 WIDE1-1 或含本台呼号的包，自动加本台呼号路径"
-                + "并防回环。");
+                + "并防回环。中继使用上方“呼号”。");
         digiHint.setTextColor(0xFF78909C);
         digiHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        digiHint.setPadding(0, dp(2), 0, dp(10));
+        digiHint.setPadding(0, dp(2), 0, dp(4));
         root.addView(digiHint, matchWrap());
+
+        // 强制开启语音网关（APRS 中继下方）：勾选后开中继不再自动关闭语音网关。
+        // 与语音网关共用发射机 —— 运行时仍 PTT 优先，中继在语音发射期间自动跳过。
+        digiCoexistBox = new CheckBox(pluginContext);
+        digiCoexistBox.setText("强制开启语音网关（开中继时不自动关闭，需设备性能较好）");
+        digiCoexistBox.setTextColor(0xFFCCCCCC);
+        digiCoexistBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        digiCoexistBox.setPadding(0, dp(2), 0, dp(10));
+        digiCoexistBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setDigiCoexist(checked);
+            }
+        });
+        root.addView(digiCoexistBox, matchWrap());
 
         // Range filter (km, centred on the current map view)
         root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
@@ -426,7 +420,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         body.addView(settingsButton, matchWrap());
 
         TextView settingsHint = new TextView(pluginContext);
-        settingsHint.setText("网络设置：服务器 / 端口 / 登录呼号 / 验证码 / "
+        settingsHint.setText("网络设置：服务器 / 端口 / 呼号 / 验证码 / "
                 + "显示呼号过滤 / 屏蔽 FMO / 范围 / APRS 中继");
         settingsHint.setTextColor(0xFF78909C);
         settingsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -926,9 +920,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         rangeField.setText(rawRange != null && !rawRange.isEmpty()
                 ? rawRange : (rangeKm > 0 ? String.valueOf(rangeKm)
                 : AprsIsPrefs.DEFAULT_RANGE_KM));
-        if (digiCallField != null) {
-            digiCallField.setText(AprsIsPrefs.getDigiCall(ctx));
-        }
     }
 
     @Override

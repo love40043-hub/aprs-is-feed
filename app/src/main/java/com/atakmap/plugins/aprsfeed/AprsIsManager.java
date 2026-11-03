@@ -118,7 +118,7 @@ public final class AprsIsManager {
         this.digiEnabled = AprsIsPrefs.getDigiEnabled(context);
         this.digiCoexist = AprsIsPrefs.getDigiCoexist(context);
         if (digiEnabled) {
-            String call = AprsIsPrefs.getDigiCall(context);
+            String call = AprsIsPrefs.getLoginCall(context);
             if (call != null && !call.trim().isEmpty()) {
                 digi = new AprsDigi(call);
             }
@@ -479,8 +479,8 @@ public final class AprsIsManager {
             if (rawLogin == null || rawLogin.trim().isEmpty()
                     || rawPass == null || rawPass.trim().isEmpty()) {
                 uplinkVerifiedWarned = true;
-                appendLog("网关警告：登录呼号/验证码未填写（只读连接），APRS-IS 服务器会丢弃上行帧。"
-                        + "请在“设置”填写登录呼号与验证码。");
+                appendLog("网关警告：呼号/验证码未填写（只读连接），APRS-IS 服务器会丢弃上行帧。"
+                        + "请在“设置”填写呼号与验证码。");
             }
         }
         if (running && client != null && client.isConnected()) {
@@ -490,7 +490,7 @@ public final class AprsIsManager {
             // are skipped when no login callsign is configured.
             String out = rewriteForIgate(line, rawLogin);
             if (out == null) {
-                appendLog("网关：未配置登录呼号，跳过上行（不允许透传原始路径）— " + line);
+                appendLog("网关：未配置呼号，跳过上行（不允许透传原始路径）— " + line);
                 return false;
             }
             boolean ok = client.sendLine(out);
@@ -568,11 +568,11 @@ public final class AprsIsManager {
         digiEnabled = on;
         AprsIsPrefs.setDigiEnabled(context, on);
         if (on) {
-            String call = AprsIsPrefs.getDigiCall(context);
+            String call = AprsIsPrefs.getLoginCall(context);
             if (call == null || call.trim().isEmpty()) {
                 digiEnabled = false;
                 AprsIsPrefs.setDigiEnabled(context, false);
-                appendLog("中继：未设置中继呼号 — 请在“设置”填写中继呼号后开启");
+                appendLog("中继：未设置呼号 — 请在“设置”填写呼号后开启");
                 return;
             }
             if (digi == null) {
@@ -618,12 +618,12 @@ public final class AprsIsManager {
     }
 
     /**
-     * Digi callsign changed in the 设置 panel (auto-saved on every keystroke):
-     * refresh the engine live; clearing the callsign disables the relay.
+     * 呼号（登录呼号 = APRS 中继呼号）在设置面板变化时刷新中继引擎；
+     * 清空呼号则停用中继。
      */
-    public void setDigiCall(String call) {
-        AprsIsPrefs.setDigiCall(context, call);
-        String c = call != null ? call.trim().toUpperCase(java.util.Locale.US) : "";
+    public void refreshDigiCall() {
+        String c = AprsIsPrefs.getLoginCall(context);
+        c = c != null ? c.trim().toUpperCase(java.util.Locale.US) : "";
         if (digi != null) {
             digi.setOwnCall(c);
         }
@@ -633,7 +633,7 @@ public final class AprsIsManager {
             if (tnc != null) {
                 tnc.setDigiRelay(null);
             }
-            appendLog("中继呼号已清空 — 中继已停用");
+            appendLog("呼号已清空 — 中继已停用");
         }
     }
 
