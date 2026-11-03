@@ -41,6 +41,9 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_DIGI = "aprsfeed_digi";
     /** Digipeater callsign — REQUIRED; relaying stays disabled while empty. */
     public static final String PREF_APRSIS_DIGI_CALL = "aprsfeed_digi_call";
+    /** Keep the voice gateway running when the digi is switched on (default OFF
+     *  = the digi auto-disables the voice gateway, shared transmitter). */
+    public static final String PREF_APRSIS_DIGI_COEXIST = "aprsfeed_digi_coexist";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -380,6 +383,15 @@ public final class AprsIsPrefs {
     public static void setDigiCall(Context context, String call) {
         set(context, PREF_APRSIS_DIGI_CALL,
                 call != null ? call.trim().toUpperCase(Locale.US) : "");
+    }
+
+    /** 强制开启语音网关：勾选后开中继不再自动关闭语音网关。默认关（现状强互斥）。 */
+    public static boolean getDigiCoexist(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_DIGI_COEXIST, "false"));
+    }
+
+    public static void setDigiCoexist(Context context, boolean on) {
+        set(context, PREF_APRSIS_DIGI_COEXIST, String.valueOf(on));
     }
 
     // ---------------------------------------------------------------------

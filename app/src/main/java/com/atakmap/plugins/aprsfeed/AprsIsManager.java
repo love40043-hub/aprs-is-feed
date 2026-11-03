@@ -116,6 +116,7 @@ public final class AprsIsManager {
         this.uplinkEnabled = AprsIsPrefs.getUplinkEnabled(context);
         this.receiveEnabled = AprsIsPrefs.getReceiveEnabled(context);
         this.digiEnabled = AprsIsPrefs.getDigiEnabled(context);
+        this.digiCoexist = AprsIsPrefs.getDigiCoexist(context);
         if (digiEnabled) {
             String call = AprsIsPrefs.getDigiCall(context);
             if (call != null && !call.trim().isEmpty()) {
@@ -321,6 +322,8 @@ public final class AprsIsManager {
     private volatile boolean uplinkVerifiedWarned;
     private volatile AprsDigi digi;
     private volatile boolean digiEnabled;
+    /** 强制开启语音网关：true = 开中继不自动关闭语音网关（运行时 PTT 优先，中继跳过）。 */
+    private volatile boolean digiCoexist;
 
     public interface StatusListener {
         void onStatus(String status);
@@ -577,8 +580,9 @@ public final class AprsIsManager {
             } else {
                 digi.setOwnCall(call);
             }
-            // 与语音网关共用发射机：开中继自动关语音网关。
-            if (AprsIsPrefs.getVoiceEnabled(context)) {
+            // 与语音网关共用发射机：默认开中继自动关语音网关；勾选“强制开启
+            // 语音网关”后不自动关闭（运行时 PTT 优先，中继在 PTT 期间自动跳过）。
+            if (!digiCoexist && AprsIsPrefs.getVoiceEnabled(context)) {
                 AprsIsPrefs.setVoiceEnabled(context, false);
                 stopVoice();
                 appendLog("中继与语音网关共用发射机 — 已自动关闭语音网关");
@@ -595,6 +599,22 @@ public final class AprsIsManager {
             appendLog(">>> APRS 中继: 关");
             Log.i(TAG, "digi disabled");
         }
+    }
+
+    /**
+     * 强制开启语音网关（中继与语音网关可同时开启）。
+     *
+     * <p>默认关 = 开中继自动关闭语音网关（共用发射机防呆）。勾选后开中继不再
+     * 自动关闭语音网关；运行时仍时分互斥：语音 PTT 发射期间中继自动跳过
+     * （{@link #relayDigi(String)} 的 isTransmitting 检查），PTT 松开后恢复。
+     */
+    public void setDigiCoexist(boolean on) {
+        digiCoexist = on;
+        AprsIsPrefs.setDigiCoexist(context, on);
+        appendLog(on
+                ? "中继：强制开启语音网关 — 开中继不再自动关闭语音网关（PTT 期间中继自动暂停）"
+                : "中继：强制开启语音网关 — 关（默认，开中继自动关闭语音网关）");
+        Log.i(TAG, "digiCoexist=" + on);
     }
 
     /**

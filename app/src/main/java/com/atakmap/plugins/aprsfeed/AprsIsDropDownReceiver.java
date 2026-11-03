@@ -66,6 +66,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox voiceBox;
     private CheckBox digiBox;
     private EditText digiCallField;
+    private CheckBox digiCoexistBox;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -121,6 +122,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncUplinkBox();
         syncVoiceBox();
         syncDigiBox();
+        syncDigiCoexistBox();
         syncReceiveBox();
         syncBtToggleButton();
         // Restore any buffered LOG lines into the (rebuilt) window — without
@@ -297,6 +299,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         voiceHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(voiceHint, matchWrap());
 
+        // 强制开启语音网关（在语音网关后面）：勾选后开中继不再自动关闭语音网关。
+        // 与语音网关共用发射机 —— 运行时仍 PTT 优先，中继在语音发射期间自动跳过。
+        digiCoexistBox = new CheckBox(pluginContext);
+        digiCoexistBox.setText("强制开启语音网关（开中继时不自动关闭，需设备性能较好）");
+        digiCoexistBox.setTextColor(0xFFCCCCCC);
+        digiCoexistBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        digiCoexistBox.setPadding(0, dp(2), 0, dp(10));
+        digiCoexistBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setDigiCoexist(checked);
+            }
+        });
+        root.addView(digiCoexistBox, matchWrap());
+
         // APRS 中继：RF→RF digipeater（单信道，收当前信道转当前信道）。
         // 与语音网关共用发射机 —— 开启时自动关闭语音网关（manager 内处理）。
         digiBox = new CheckBox(pluginContext);
@@ -314,6 +330,15 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         root.addView(digiBox, matchWrap());
 
+        // 中继选项后的标注：说明开中继的默认联动行为（自动关语音网关）。
+        TextView digiNote = new TextView(pluginContext);
+        digiNote.setText("※ 开启后会自动关闭语音网关（共用发射机）；"
+                + "勾选下方“强制开启语音网关”可同时开，语音 PTT 期间中继自动暂停。");
+        digiNote.setTextColor(0xFF78909C);
+        digiNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        digiNote.setPadding(0, dp(2), 0, dp(4));
+        root.addView(digiNote, matchWrap());
+
         root.addView(buildLabel("中继呼号（必填，空则中继不生效）"), matchWrap());
         digiCallField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
@@ -326,7 +351,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         TextView digiHint = new TextView(pluginContext);
         digiHint.setText("标准中继：只转发 WIDE1-1 或含本台呼号的包，自动加本台呼号路径"
-                + "并防回环。开启后自动关闭语音网关（共用发射机）。");
+                + "并防回环。");
         digiHint.setTextColor(0xFF78909C);
         digiHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         digiHint.setPadding(0, dp(2), 0, dp(10));
@@ -676,6 +701,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 if (c && !manager.isDigiEnabled()) {
                     syncDigiBox(); // 未设置呼号 → 回弹
                 }
+            }
+        });
+    }
+
+    /** Syncs the 强制开启语音网关 checkbox with the SAVED setting. */
+    private void syncDigiCoexistBox() {
+        if (digiCoexistBox == null) {
+            return;
+        }
+        boolean checked = AprsIsPrefs.getDigiCoexist(pluginContext);
+        if (digiCoexistBox.isChecked() == checked) {
+            return;
+        }
+        digiCoexistBox.setOnCheckedChangeListener(null);
+        digiCoexistBox.setChecked(checked);
+        digiCoexistBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setDigiCoexist(c);
             }
         });
     }
