@@ -63,6 +63,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox receiveBox;
     private CheckBox hideApfmBox;
     private CheckBox uplinkBox;
+    private CheckBox rfDownlinkBox;
     private CheckBox voiceBox;
     private CheckBox digiBox;
     private CheckBox digiCoexistBox;
@@ -124,6 +125,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncDigiBox();
         syncDigiCoexistBox();
         syncCotUplinkBox();
+        syncRfDownlinkBox();
         syncReceiveBox();
         syncBtToggleButton();
         // Restore any buffered LOG lines into the (rebuilt) window — without
@@ -239,7 +241,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         // Master receive switch: connect but consume no server data when OFF.
         // Placed directly ABOVE the 屏蔽 FMO option (user request).
         receiveBox = new CheckBox(pluginContext);
-        receiveBox.setText("读取服务器数据（连接服务器后接收网络数据，不会 IS-RF）");
+        receiveBox.setText("读取服务器数据（连接服务器后接收网络数据）");
         receiveBox.setTextColor(0xFFCCCCCC);
         receiveBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         receiveBox.setPadding(0, dp(2), 0, dp(2));
@@ -275,6 +277,21 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         root.addView(uplinkBox, matchWrap());
+
+        // 双向网关（IS→RF 下行）：服务器收到的台站转发到电台发射（网关下方）。
+        // 转发集合 = 服务器按“显示呼号 ∪ 范围”过滤后的台站；与语音共用发射机，
+        // 开启时自动关闭语音网关（PTT 期间下行自动跳过）。
+        rfDownlinkBox = new CheckBox(pluginContext);
+        rfDownlinkBox.setText("双向网关（服务器 → 电台发射）");
+        rfDownlinkBox.setTextColor(0xFFCCCCCC);
+        rfDownlinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        rfDownlinkBox.setPadding(0, dp(2), 0, dp(10));
+        rfDownlinkBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setRfDownlink(checked);
+            }
+        });
+        root.addView(rfDownlinkBox, matchWrap());
 
         TextView uplinkHint = new TextView(pluginContext);
         uplinkHint.setText("开启后，蓝牙电台收到的信号经网络连接转发到服务器。"
@@ -356,7 +373,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         // RF 信标同步 OTS：RF 收到的 APRS 信标注入 ATAK SA 网络（随已连接的
         // TakServer/OTS 自动上行）。无需配置服务器，仅一个开关。
         cotUplinkBox = new CheckBox(pluginContext);
-        cotUplinkBox.setText("RF 信标同步 OTS（注入 ATAK SA 网络，需已连接 TakServer）");
+        cotUplinkBox.setText("RF 信标同步 TAKserver（注入 ATAK SA 网络，需已连接 TakServer）");
         cotUplinkBox.setTextColor(0xFFCCCCCC);
         cotUplinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         cotUplinkBox.setPadding(0, dp(2), 0, dp(10));
@@ -421,7 +438,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         TextView subtitle = new TextView(pluginContext);
         subtitle.setText("APRS-IS 网络收发 · 蓝牙电台 KISS TNC · "
-                + "语音双向与 PTT 远程发射 · RF→IS 网关 · APRS 中继");
+                + "语音双向与 PTT 远程发射 · RF→IS 网关 · APRS 中继 · 双向网关");
         subtitle.setTextColor(LABEL_COLOR);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         subtitle.setPadding(0, dp(2), 0, dp(10));
@@ -437,7 +454,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         TextView settingsHint = new TextView(pluginContext);
         settingsHint.setText("网络设置：服务器 / 端口 / 呼号 / 验证码 / "
-                + "显示呼号过滤 / 屏蔽 FMO / 范围 / APRS 中继");
+                + "显示呼号过滤 / 屏蔽 FMO / 范围 / APRS 中继 / 双向网关");
         settingsHint.setTextColor(0xFF78909C);
         settingsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         settingsHint.setPadding(0, dp(2), 0, dp(10));
@@ -733,7 +750,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
     }
 
-    /** Syncs the RF 信标同步 OTS checkbox with the SAVED setting. */
+    /** Syncs the RF 信标同步 TAKserver checkbox with the SAVED setting. */
     private void syncCotUplinkBox() {
         if (cotUplinkBox == null) {
             return;
@@ -747,6 +764,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         cotUplinkBox.setOnCheckedChangeListener((b, c) -> {
             if (manager != null) {
                 manager.setCotUplink(c);
+            }
+        });
+    }
+
+    /** Syncs the 双向网关 checkbox with the SAVED setting. */
+    private void syncRfDownlinkBox() {
+        if (rfDownlinkBox == null) {
+            return;
+        }
+        boolean checked = AprsIsPrefs.getRfDownlink(pluginContext);
+        if (rfDownlinkBox.isChecked() == checked) {
+            return;
+        }
+        rfDownlinkBox.setOnCheckedChangeListener(null);
+        rfDownlinkBox.setChecked(checked);
+        rfDownlinkBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setRfDownlink(c);
             }
         });
     }

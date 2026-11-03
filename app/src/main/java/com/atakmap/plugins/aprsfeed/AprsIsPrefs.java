@@ -45,6 +45,8 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_DIGI_COEXIST = "aprsfeed_digi_coexist";
     /** RF 信标同步 OTS（注入 ATAK SA 网络，随 TakServer 连接上行）。默认关。 */
     public static final String PREF_APRSIS_COT_UPLINK = "aprsfeed_cot_uplink";
+    /** 双向网关（IS→RF 下行）：服务器收到的台站转发到电台发射。默认关。 */
+    public static final String PREF_APRSIS_RF_DOWNLINK = "aprsfeed_rf_downlink";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -89,7 +91,7 @@ public final class AprsIsPrefs {
     public static final String DEFAULT_PASSCODE = "";
     public static final String DEFAULT_FILTER_CALLS = "";
     /** Default range filter radius in km (around the map centre); empty/0 disables. */
-    public static final String DEFAULT_RANGE_KM = "200";
+    public static final String DEFAULT_RANGE_KM = "50";
     public static final String DEFAULT_STALE_MINUTES = "30";
 
     private AprsIsPrefs() {
@@ -384,14 +386,23 @@ public final class AprsIsPrefs {
         set(context, PREF_APRSIS_DIGI_COEXIST, String.valueOf(on));
     }
 
-    /** RF 信标同步 OTS：勾选后 RF 收到的 APRS 信标注入 ATAK SA 网络（随 TakServer 连接
-     *  上行到 OTS）。默认关。 */
+    /** RF 信标同步 TAKserver：勾选后 RF 收到的 APRS 信标注入 ATAK SA 网络（随 TakServer 连接
+     *  上行）。默认关。 */
     public static boolean getCotUplink(Context context) {
         return Boolean.parseBoolean(get(context, PREF_APRSIS_COT_UPLINK, "false"));
     }
 
     public static void setCotUplink(Context context, boolean on) {
         set(context, PREF_APRSIS_COT_UPLINK, String.valueOf(on));
+    }
+
+    /** 双向网关（IS→RF 下行）：服务器收到的台站转发到电台发射。默认关。 */
+    public static boolean getRfDownlink(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_RF_DOWNLINK, "false"));
+    }
+
+    public static void setRfDownlink(Context context, boolean on) {
+        set(context, PREF_APRSIS_RF_DOWNLINK, String.valueOf(on));
     }
 
     // ---------------------------------------------------------------------

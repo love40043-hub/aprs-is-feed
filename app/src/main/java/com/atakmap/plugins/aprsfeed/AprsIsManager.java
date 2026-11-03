@@ -44,6 +44,12 @@ public final class AprsIsManager {
             if (display != null) {
                 display.onPosition(pos);
             }
+            // 双向网关（IS→RF 下行）：服务器收到的台站转发到电台发射。
+            // 服务器端 filter 已按“显示呼号 ∪ 范围”过滤，这里收到的即是该集合；
+            // 同呼号 30s 节流防过度发射，语音 PTT 期间跳过（共用发射机）。
+            if (rfDownlink && tnc != null && pos.latitude != 0 && pos.longitude != 0) {
+                relayIsToRf(pos);
+            }
         }
 
         @Override
@@ -76,8 +82,8 @@ public final class AprsIsManager {
             if (display != null) {
                 display.onPosition(pos);
             }
-            // RF 信标同步 OTS：把电台收到的信标注入 ATAK SA 网络（随已连接的
-            // TakServer/OTS 自动上行）。仅 RF 来源注入，IS 台站不注入（防刷屏）。
+            // RF 信标同步 TAKserver：把电台收到的信标注入 ATAK SA 网络（随已连接的
+            // TakServer 自动上行）。仅 RF 来源注入，IS 台站不注入（防刷屏）。
             if (cotUplink && pos.latitude != 0 && pos.longitude != 0) {
                 AprsCotInjector.inject(pos.sourceCall, pos.latitude, pos.longitude,
                         System.currentTimeMillis(), "APRS RF");
@@ -124,6 +130,7 @@ public final class AprsIsManager {
         this.digiEnabled = AprsIsPrefs.getDigiEnabled(context);
         this.digiCoexist = AprsIsPrefs.getDigiCoexist(context);
         this.cotUplink = AprsIsPrefs.getCotUplink(context);
+        this.rfDownlink = AprsIsPrefs.getRfDownlink(context);
         if (digiEnabled) {
             String call = AprsIsPrefs.getLoginCall(context);
             if (call != null && !call.trim().isEmpty()) {
@@ -331,8 +338,15 @@ public final class AprsIsManager {
     private volatile boolean digiEnabled;
     /** 强制开启语音网关：true = 开中继不自动关闭语音网关（运行时 PTT 优先，中继跳过）。 */
     private volatile boolean digiCoexist;
-    /** RF 信标同步 OTS（注入 ATAK SA 网络）。默认关。 */
+    /** RF 信标同步 TAKserver（注入 ATAK SA 网络）。默认关。 */
     private volatile boolean cotUplink;
+    /** 双向网关（IS→RF 下行）。默认关。 */
+    private volatile boolean rfDownlink;
+
+    /** 双向网关节流：同呼号 30s 最多发射一次（IS 台站通常 30s 一报，防过度发射）。 */
+    private static final long RF_DOWNLINK_THROTTLE_MS = 30_000L;
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> rfDownlinkLast =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public interface StatusListener {
         void onStatus(String status);
@@ -556,6 +570,95 @@ public final class AprsIsManager {
                 : src + ">" + dst + "," + path + info;
     }
 
+    /**
+     * 双向网关（IS→RF 下行）：服务器收到的台站转发到电台发射。
+     *
+     * <p>转发集合 = 服务器端“显示呼号 ∪ 范围”过滤后推送来的台站（客户端收到的
+     * IS 数据即该集合，无需二次过滤）。与语音网关共用发射机：开启时自动关闭
+     * 语音网关（防呆）；运行时语音 PTT 期间自动跳过。
+     */
+    public void setRfDownlink(boolean on) {
+        rfDownlink = on;
+        AprsIsPrefs.setRfDownlink(context, on);
+        if (on && !digiCoexist && AprsIsPrefs.getVoiceEnabled(context)) {
+            AprsIsPrefs.setVoiceEnabled(context, false);
+            stopVoice();
+            appendLog("双向网关与语音网关共用发射机 — 已自动关闭语音网关");
+        }
+        appendLog(on ? ">>> 双向网关（IS→RF）: 开" : ">>> 双向网关（IS→RF）: 关");
+        Log.i(TAG, "rfDownlink=" + on);
+    }
+
+    /** IS 台站 → 电台发射（双向网关）。网络读线程调用；sendRawBytes 内部已串行化。 */
+    private void relayIsToRf(AprsIsClient.AprsParserPosition pos) {
+        VoiceGateway v = voice;
+        if (v != null && v.isTransmitting()) {
+            return; // PTT 优先，语音发射期间不占用发射机
+        }
+        String key = pos.sourceCall != null
+                ? pos.sourceCall.trim().toUpperCase(java.util.Locale.US) : "";
+        if (key.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long prev = rfDownlinkLast.get(key);
+        if (prev != null && now - prev < RF_DOWNLINK_THROTTLE_MS) {
+            return;
+        }
+        rfDownlinkLast.put(key, now);
+        if (rfDownlinkLast.size() > 512) {
+            rfDownlinkLast.clear();
+        }
+        String line = buildTnc2Line(pos);
+        byte[] kiss = com.atakmap.plugins.aprsfeed.ax25.KissEncoder.encode(line);
+        if (kiss == null) {
+            return;
+        }
+        if (tnc.sendRawBytes(kiss)) {
+            appendLog("双向 ↓ " + line);
+        } else {
+            appendLog("双向：写入电台失败 — 蓝牙未连接？ " + line);
+        }
+    }
+
+    /** 构造下行 TNC2 位置行：{@code SRC>APRS:!DDMM.mmN/DDDMM.mmE<sym><comment>}。 */
+    private static String buildTnc2Line(AprsIsClient.AprsParserPosition pos) {
+        StringBuilder sb = new StringBuilder(64);
+        sb.append(pos.sourceCall).append('>').append("APRS").append(':')
+          .append('!')
+          .append(formatLat(pos.latitude)).append('/')
+          .append(formatLon(pos.longitude))
+          .append(pos.symbolTable).append(pos.symbolCode);
+        if (pos.comment != null) {
+            String c = pos.comment.trim();
+            if (c.length() > 40) {
+                c = c.substring(0, 40);
+            }
+            if (!c.isEmpty()) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 纬度 → APRS 度分 {@code DDMM.mmN}（北正南负）。 */
+    private static String formatLat(double lat) {
+        char ns = lat < 0 ? 'S' : 'N';
+        double a = Math.abs(lat);
+        int deg = (int) a;
+        double min = (a - deg) * 60.0;
+        return String.format(java.util.Locale.US, "%02d%05.2f%c", deg, min, ns);
+    }
+
+    /** 经度 → APRS 度分 {@code DDDMM.mmE}（东正西负）。 */
+    private static String formatLon(double lon) {
+        char ew = lon < 0 ? 'W' : 'E';
+        double a = Math.abs(lon);
+        int deg = (int) a;
+        double min = (a - deg) * 60.0;
+        return String.format(java.util.Locale.US, "%03d%05.2f%c", deg, min, ew);
+    }
+
     // ---------------------------------------------------------------------
     // RF→RF digipeater: single-channel relay on the radio's current channel
     // ---------------------------------------------------------------------
@@ -634,8 +737,8 @@ public final class AprsIsManager {
         cotUplink = on;
         AprsIsPrefs.setCotUplink(context, on);
         appendLog(on
-                ? "RF 信标同步 OTS: 开 — RF 收到的 APRS 信标将注入 ATAK SA 网络（呼号带 SSID）"
-                : "RF 信标同步 OTS: 关");
+                ? "RF 信标同步 TAKserver: 开 — RF 收到的 APRS 信标将注入 ATAK SA 网络（呼号带 SSID）"
+                : "RF 信标同步 TAKserver: 关");
         Log.i(TAG, "cotUplink=" + on);
     }
 
