@@ -76,6 +76,12 @@ public final class AprsIsManager {
             if (display != null) {
                 display.onPosition(pos);
             }
+            // RF 信标同步 OTS：把电台收到的信标注入 ATAK SA 网络（随已连接的
+            // TakServer/OTS 自动上行）。仅 RF 来源注入，IS 台站不注入（防刷屏）。
+            if (cotUplink && pos.latitude != 0 && pos.longitude != 0) {
+                AprsCotInjector.inject(pos.sourceCall, pos.latitude, pos.longitude,
+                        System.currentTimeMillis(), "APRS RF");
+            }
         }
 
         @Override
@@ -117,6 +123,7 @@ public final class AprsIsManager {
         this.receiveEnabled = AprsIsPrefs.getReceiveEnabled(context);
         this.digiEnabled = AprsIsPrefs.getDigiEnabled(context);
         this.digiCoexist = AprsIsPrefs.getDigiCoexist(context);
+        this.cotUplink = AprsIsPrefs.getCotUplink(context);
         if (digiEnabled) {
             String call = AprsIsPrefs.getLoginCall(context);
             if (call != null && !call.trim().isEmpty()) {
@@ -324,6 +331,8 @@ public final class AprsIsManager {
     private volatile boolean digiEnabled;
     /** 强制开启语音网关：true = 开中继不自动关闭语音网关（运行时 PTT 优先，中继跳过）。 */
     private volatile boolean digiCoexist;
+    /** RF 信标同步 OTS（注入 ATAK SA 网络）。默认关。 */
+    private volatile boolean cotUplink;
 
     public interface StatusListener {
         void onStatus(String status);
@@ -615,6 +624,19 @@ public final class AprsIsManager {
                 ? "中继：强制开启语音网关 — 开中继不再自动关闭语音网关（PTT 期间中继自动暂停）"
                 : "中继：强制开启语音网关 — 关（默认，开中继自动关闭语音网关）");
         Log.i(TAG, "digiCoexist=" + on);
+    }
+
+    /**
+     * RF 信标同步 OTS：勾选后把 RF 收到的 APRS 信标注入 ATAK SA 网络，
+     * 随 ATAK 已建立的 TakServer / OTS 连接自动上行；无需在插件里配置服务器。
+     */
+    public void setCotUplink(boolean on) {
+        cotUplink = on;
+        AprsIsPrefs.setCotUplink(context, on);
+        appendLog(on
+                ? "RF 信标同步 OTS: 开 — RF 收到的 APRS 信标将注入 ATAK SA 网络（呼号带 SSID）"
+                : "RF 信标同步 OTS: 关");
+        Log.i(TAG, "cotUplink=" + on);
     }
 
     /**

@@ -43,6 +43,8 @@ public final class AprsIsPrefs {
     /** Keep the voice gateway running when the digi is switched on (default OFF
      *  = the digi auto-disables the voice gateway, shared transmitter). */
     public static final String PREF_APRSIS_DIGI_COEXIST = "aprsfeed_digi_coexist";
+    /** RF 信标同步 OTS（注入 ATAK SA 网络，随 TakServer 连接上行）。默认关。 */
+    public static final String PREF_APRSIS_COT_UPLINK = "aprsfeed_cot_uplink";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -380,6 +382,16 @@ public final class AprsIsPrefs {
 
     public static void setDigiCoexist(Context context, boolean on) {
         set(context, PREF_APRSIS_DIGI_COEXIST, String.valueOf(on));
+    }
+
+    /** RF 信标同步 OTS：勾选后 RF 收到的 APRS 信标注入 ATAK SA 网络（随 TakServer 连接
+     *  上行到 OTS）。默认关。 */
+    public static boolean getCotUplink(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_COT_UPLINK, "false"));
+    }
+
+    public static void setCotUplink(Context context, boolean on) {
+        set(context, PREF_APRSIS_COT_UPLINK, String.valueOf(on));
     }
 
     // ---------------------------------------------------------------------

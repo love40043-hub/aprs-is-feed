@@ -66,6 +66,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox voiceBox;
     private CheckBox digiBox;
     private CheckBox digiCoexistBox;
+    private CheckBox cotUplinkBox;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -122,6 +123,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncVoiceBox();
         syncDigiBox();
         syncDigiCoexistBox();
+        syncCotUplinkBox();
         syncReceiveBox();
         syncBtToggleButton();
         // Restore any buffered LOG lines into the (rebuilt) window — without
@@ -350,6 +352,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         root.addView(digiCoexistBox, matchWrap());
+
+        // RF 信标同步 OTS：RF 收到的 APRS 信标注入 ATAK SA 网络（随已连接的
+        // TakServer/OTS 自动上行）。无需配置服务器，仅一个开关。
+        cotUplinkBox = new CheckBox(pluginContext);
+        cotUplinkBox.setText("RF 信标同步 OTS（注入 ATAK SA 网络，需已连接 TakServer）");
+        cotUplinkBox.setTextColor(0xFFCCCCCC);
+        cotUplinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        cotUplinkBox.setPadding(0, dp(2), 0, dp(10));
+        cotUplinkBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setCotUplink(checked);
+            }
+        });
+        root.addView(cotUplinkBox, matchWrap());
 
         // Range filter (km, centred on the current map view)
         root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
@@ -713,6 +729,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         digiCoexistBox.setOnCheckedChangeListener((b, c) -> {
             if (manager != null) {
                 manager.setDigiCoexist(c);
+            }
+        });
+    }
+
+    /** Syncs the RF 信标同步 OTS checkbox with the SAVED setting. */
+    private void syncCotUplinkBox() {
+        if (cotUplinkBox == null) {
+            return;
+        }
+        boolean checked = AprsIsPrefs.getCotUplink(pluginContext);
+        if (cotUplinkBox.isChecked() == checked) {
+            return;
+        }
+        cotUplinkBox.setOnCheckedChangeListener(null);
+        cotUplinkBox.setChecked(checked);
+        cotUplinkBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setCotUplink(c);
             }
         });
     }
