@@ -1,11 +1,11 @@
 # APRS-IS Feed — 独立 ATAK 插件
 
-兼容威诺 N 系列电台（VR-N75 / VR-N76 / VR-N7500 / VR-N7600）蓝牙接入 + APRS 网关 + 语音网关 + 当前信道/频率显示的综合 ATAK 插件：
-从 APRS-IS 服务器接收位置信标上地图，同时把 N 系列电台 RF 收到的 APRS 信标接入 ATAK（可上传回 APRS-IS 网络），
+兼容威诺 N 系列电台（VR-N75 / VR-N76 / VR-N7500 / VR-N7600）蓝牙接入 + APRS 网关 + APRS 中继 + 双向网关 + 语音网关 + TAKserver 同步 + 当前信道/频率显示的综合 ATAK 插件：
+从 APRS-IS 服务器接收位置信标上地图，同时把 N 系列电台 RF 收到的 APRS 信标接入 ATAK（可上传回 APRS-IS 网络 / 同步 TAKserver / 中继回 RF），
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.1.0**（TPP 发行包：`APRS-IS-Feed-1.1.0-Feed-5.6.0-source-clean.zip`）
+- 当前版本：**1.2.0**（TPP 发行包：`APRS-IS-Feed-1.2.0-Feed-5.6.0-source-clean.zip`）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -15,11 +15,15 @@
 | 能力 | 说明 |
 |---|---|
 | APRS-IS 接收 | 从配置的 APRS-IS 服务器（域名或 IP + 端口）读取位置信标，按标准 APRS 符号上地图 |
+| 范围过滤 | **半径语义**：只接收以 **ATAK 自身位置**为圆心、半径范围内的台站（服务器端 `r/` 过滤）；2 秒轮询跟随自身位置移动；无自身定位时暂停读取，定位后自动恢复；修改/清空范围实时生效 |
 | 电台接入（RF） | 蓝牙 KISS TNC 接入电台：**威诺 N 系列**（VR-N75 / VR-N76 / VR-N7500 / VR-N7600）与 **联畅 UV98**（KISS 收 APRS 上地图）；电台 RF 收到的 APRS 信标实时上地图（与 IS 台站同屏） |
-| APRS 网关（RF→IS） | 可开关：把电台 RF 收到的 APRS 信标转发到 APRS-IS 服务器（双向互联） |
+| APRS 网关（RF→IS） | 可开关：把电台 RF 收到的 APRS 信标转发到 APRS-IS 服务器（单向） |
+| 双向网关（IS→RF） | 可开关：服务器收到的数据按「显示呼号 ∪ 范围内」过滤后经电台发射回 RF（配合网关实现 RF→IS 与 IS→RF 双向互联）；同呼号 30 秒节流；语音发射中自动跳过 |
+| APRS 中继（RF→RF） | 可开关：RF 收到的 APRS 信标按标准 WIDE 路径语义重新编码后从电台发射（单发）；中继呼号 = 登录呼号；同呼号 30 秒节流；与语音网关 PTT 时分互斥（可另开「强制开启语音网关」同用） |
+| TAKserver 同步（RF→TAKserver） | 可开关：把 RF 收到的 APRS 信标转成 CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；呼号带 SSID 完整上报 |
 | 语音网关 | 可开关：蓝牙音频通道双向语音——手机麦克风经电台发射、电台接收经手机播放（SBC 编码） |
 | 信道/频率显示 | 威诺私有协议实时读取当前工作信道与频率，显示在 PTT 键上方；换信道 2-3 秒内更新 |
-| 操作面板 | 工具栏图标 / 下拉面板：服务器地址、端口、登录呼号、Passcode、显示呼号过滤、电台选择、各网关开关、START / STOP / CLEAR MAP |
+| 操作面板 | 工具栏图标 / 下拉面板：服务器地址、端口、登录呼号、Passcode、显示呼号过滤、范围（默认 50km）、电台选择、各网关开关、START / STOP / CLEAR MAP |
 | 服务器自定义 | 地址支持域名或 IPv4/IPv6 字面量；端口任意（默认 14580） |
 | 呼号过滤 | 逗号分隔多个呼号；只填基呼号 = 显示该呼号全部后缀（`-0`~`-15`）；填 `基呼号-后缀` = 只显示该精确后缀；留空 = 显示全部台站 |
 | 标准 APRS 图标 | 首次启动自动导入内置 `APRS-Symbols-APRSdroid.zip` 图标集，台站按 APRS 符号表/代码显示 |
@@ -32,7 +36,10 @@
 RF 电台 ──蓝牙 KISS──▶ 插件 ──▶ ATAK 地图（本地显示）
                         │
                         ├──▶ APRS-IS 服务器（RF→IS 上传，网关开关）
+                        ├──▶ ATAK SA 网络 ──▶ TakServer（RF→TAKserver 同步开关，呼号带 SSID）
+                        └──▶ RF 电台发射（APRS 中继开关：WIDE 路径重编码，单发）
 APRS-IS 服务器 ──TCP──▶ 插件 ──▶ ATAK 地图
+APRS-IS 服务器 ──双向网关──▶ 插件 ──▶ RF 电台发射（IS→RF 下行：显示呼号∪范围内）
 手机麦克风 ──蓝牙音频──▶ 插件(SBC) ──▶ N76 发射（语音网关）
 N76 接收 ──蓝牙音频──▶ 插件(SBC) ──▶ 手机播放（语音网关）
 N76 当前信道 ──蓝牙私有协议──▶ 插件 ──▶ PTT 上方信道/频率显示
@@ -45,20 +52,25 @@ app/src/main/java/com/atakmap/plugins/aprsfeed/
 ├── ApRsIsLifecycle.java          # 插件生命周期（plugin.xml 入口）
 ├── ApRsIsMapComponent.java       # 地图组件：注册面板广播 + 图标集自动导入
 ├── ApRsIsTool.java               # 工具栏快捷图标
-├── AprsIsManager.java            # 编排：面板 → 客户端/电台 → 过滤器 → 地图显示 → 网关
-├── AprsIsDropDownReceiver.java   # 操作面板（纯代码 UI）：设置、网关开关、PTT、信道显示
+├── AprsIsManager.java            # 编排：面板 → 客户端/电台 → 过滤器 → 地图显示 → 网关/中继/同步/下行
+├── AprsIsDropDownReceiver.java   # 操作面板（纯代码 UI）：设置、各网关开关、范围、PTT、信道显示
 ├── AprsIsClient.java             # APRS-IS TCP 客户端（IPv6 优先多地址回退 + 登录 + filter 下发）
 ├── AprsIsFilter.java             # 客户端呼号匹配（基呼号=全后缀 / 精确后缀）
 ├── AprsIsLineParser.java         # TNC2 行解析 → AprsParser
 ├── AprsIsMapDisplay.java         # Marker 创建/更新/过期清理，APRS 符号图标
 ├── AprsIsPrefs.java              # 偏好（ATAK 默认 SharedPreferences，aprsfeed_* 前缀）
+├── AprsCotInjector.java          # RF 信标 → CoT 注入 ATAK SA 网络（TAKserver 上行，30s 节流）
 ├── TncBluetoothClient.java       # 蓝牙 SPP KISS TNC：连接/重连、私有协议与 KISS 帧分流、kissWorker 独立线程、RF→IS 上传
 ├── RadioChannelReader.java       # 威诺私有协议：READ_SETTINGS/HT 状态读取当前信道、poke 立即重查、失败退避重试
 ├── VoiceGateway.java             # 语音网关：蓝牙音频 SBC 编码双向、PTT 活动回调
 ├── AprsFeedLineRouter.java       # TNC2 行路由：本地地图 + 上传分流
-└── ax25/                         # 纯 Java APRS/AX.25 解析链（无 Android 依赖）
+├── AprsPasscode.java             # APRS-IS passcode 计算
+├── BluetoothAudioClient.java / AudioFrames.java   # 蓝牙音频通道与帧缓冲（语音网关底层）
+└── ax25/                         # 纯 Java APRS/AX.25 解析/编码链（无 Android 依赖）
     ├── KissDecoder.java          # KISS 帧解码（标准/VGC 双布局）→ TNC2 行
-    ├── AprsParser.java           # 非压缩/压缩/Mic-E/对象/第三方封装/天气 位置解析
+    ├── KissEncoder.java          # TNC2 行 → AX.25 帧 → KISS 编码（中继/双向网关发射）
+    ├── AprsDigi.java             # 中继引擎：WIDE 路径语义（WIDE1-1→本台 / WIDE2-x 减一 / WIDE2-1 移除 / 路径含本台不转）
+    ├── AprsParser.java           # 非压缩/压缩/Mic-E/对象/第三方封装/天气 位置解析（含坐标合法性上限校验）
     ├── AprsWeatherParser.java / AprsWeather.java
     ├── AprsSymbolMapper.java     # 符号表/代码 → iconset 图标路径
     ├── MeshcoreIconset.java
@@ -112,18 +124,19 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
 
 1. 先在 Android 系统蓝牙里配对电台（KISS TNC 模式）
 2. 面板选择电台 MAC（下拉）→ **Connect**；连接成功后状态显示电台名 + MAC
-3. 电台 RF 收到的 APRS 信标自动上地图；打开 **APRS 网关**开关后，同时上传回 APRS-IS 服务器
+3. 电台 RF 收到的 APRS 信标自动上地图；打开 **APRS 网关**开关后，同时上传回 APRS-IS 服务器（单向 RF→IS）
 4. 每次电台收到 RF 数据，插件立即重查信道，保证显示跟随
 
 兼容电台：
-- **威诺 N 系列**（VR-N75 / VR-N76 / VR-N7500 / VR-N7600）：KISS 收 APRS 上地图 + APRS 网关 + 语音网关 + 信道/频率显示（N76 已实测；N75 / N7500 / N7600 同系列协议栈，预期兼容）
+- **威诺 N 系列**（VR-N75 / VR-N76 / VR-N7500 / VR-N7600）：KISS 收 APRS 上地图 + APRS 网关 + APRS 中继 + 双向网关 + 语音网关 + 信道/频率显示（N76 已实测；N75 / N7500 / N7600 同系列协议栈，预期兼容）
 - **联畅 UV98**：可连接，KISS 收 APRS 信标上地图（含 APRS 网关上传）；**不支持 PTT 控制**——
-  语音网关与信道/频率显示不可用
+  语音网关、中继、双向网关与信道/频率显示不可用
 
 ### 3. 语音网关
 
 打开 **语音网关** 开关后：PTT 键发射手机麦克风音频；电台接收的语音经蓝牙音频回放。
-语音网关与 APRS 网关可同时开启（读线程分流保证互不阻塞）。
+语音网关与 APRS 网关可同时开启（读线程分流保证互不阻塞）；开启 APRS 中继会默认自动关闭语音网关（共用发射机），
+需要同开时勾选「强制开启语音网关」。
 
 ### 4. 信道/频率显示
 
@@ -131,17 +144,50 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
 通过威诺私有协议 `READ_SETTINGS`（A/B VFO + 活跃位）实时读取，换信道 2-3 秒内更新；
 多网关全开时推送受限，退出插件界面再进入即恢复显示（读链路始终正常）。
 
+### 5. APRS 中继（RF→RF）
+
+1. 勾选 **APRS 中继**（呼号自动取登录呼号，需先填写）
+2. RF 收到的 APRS 信标按标准 WIDE 路径语义重新编码后从当前信道发射（单发）：
+   `WIDE1-1` → 本台呼号；`WIDE2-x` 减一 / `WIDE2-1` 移除；路径已含本台基呼号不转；无 WIDE 路径不转
+3. 同呼号 30 秒节流；与语音网关 PTT 时分互斥（开启中继默认自动关语音网关，可「强制开启语音网关」同用）
+
+### 6. RF 信标同步 TAKserver
+
+勾选 **RF 信标同步 TAKserver**（需 ATAK 已连接 TakServer）：插件把 RF 收到的 APRS 信标转成
+CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；呼号带 SSID 完整上报，
+其它 ATAK 终端收到的是完整呼号（如 `基呼号-后缀`）。
+
+### 7. 双向网关（IS→RF）
+
+勾选 **双向网关** 后，服务器推送的数据中「显示呼号 ∪ 范围内」的台站会经电台发射回 RF，
+与 APRS 网关配合实现 RF↔IS 双向互联；同呼号 30 秒节流，语音发射中自动跳过。
+
+### 8. 范围过滤（半径，圆心 = 自身位置）
+
+1. 面板设置 **范围（km）**（默认 50；留空 / 0 = 不限范围）
+2. 范围是**半径**：以 **ATAK 自身位置**为圆心，只接收半径范围内的台站（服务器端 `r/` 过滤）
+3. 自身位置移动后 2 秒内自动跟随更新过滤；**无自身定位时暂停读取**，定位后自动恢复
+4. 修改范围或清空范围后**实时生效**（无需重连）
+
 ## 版本历史
 
 | 版本 | 内容 |
 |---|---|
+| 1.2.0 | 新增：RF 信标同步 TAKserver（CoT 注入 ATAK SA 网络上行，呼号带 SSID）；双向网关（IS→RF 下行，转「显示呼号∪范围内」，30s 节流）；范围过滤改为半径语义且**圆心 = ATAK 自身位置**（2s 跟随、无定位暂停读取、修改/清空实时生效）；范围默认 200→50km；圆心无效（0,0）不误发过滤；压缩坐标解析上限校验（坏报文不上图）；网关文案更新（单向 RF--IS / 双向 RF--IS+IS--RF） |
+| 1.1.1 | 新增：APRS 中继（单发，WIDE 路径语义重编码，呼号=登录呼号，30s 节流，语音 PTT 时分互斥）；「强制开启语音网关」选项（中继与语音同开） |
 | 1.1.0 | 新增：N76 蓝牙 KISS TNC 电台接入（RF 信标上地图）、APRS 网关（RF→IS 上传）、语音网关（蓝牙音频双向）、PTT 上方当前信道/频率显示（READ_SETTINGS 实时同步）；KISS 帧独立工作线程处理（多网关全开读链路不阻塞）、换信道实时显示（poke / READ_SETTINGS / 失败退避重试） |
 | 1.0.x | 纯接收型 APRS-IS 位置信标：服务器自定义（IPv6 优先 + IPv4 回退）、登录呼号/Passcode、呼号过滤、标准 APRS 符号图标、断线重连、过期清理 |
 
-## 验证记录（1.1.0，本机）
+## 验证记录（1.2.0，本机）
 
-- 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**，141 个 class
-- 单元测试：`AprsIsFilterTest` 19 断言 + `AprsIsLineParserTest` 24 断言 = **43 断言全部通过**
+- 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**，145 个 class
+- 双向网关实测（2026-11-02/03）：开启「读取服务器数据 + 双向网关」，服务器数据正常经电台发射（IS--RF 正常）
+- 范围过滤实测：范围 = 半径（`r/圆心/范围km`）；圆心取 ATAK 自身位置（`MapView.getPointWithElevation()`，
+  civ 精简版 SelfMarker.getClickPoint 不可用）；无自身定位暂停读取、定位后自动恢复；
+  修改/清空范围实时下发服务器过滤
+- 坏报文防御：非标准经度（如 `403,40E` 带逗号）与越界压缩坐标均被解析拒绝，不产生假台站；
+  圆心无效（0,0/未初始化）时不再把范围过滤误设到几内亚湾
+- 中继/TAKserver 实测（2026-11-02）：APRS 中继单发与 RF→TAKserver 上行均测试可用
 - 服务器实测（2026-10-28）：`china.aprs2.net:14580` 按基呼号配置 filter 后 8 秒内即收到匹配台站
   （如 `!3212.66N/12144.99E`，江苏吕四港，符号 /Y）；空 `# filter` 会被服务器拒绝
 - N76 实测（2026-11-02）：KISS TNC 蓝牙接入 RF 信标正常上地图；READ_SETTINGS 换信道实时同步
