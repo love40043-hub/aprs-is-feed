@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.2.0**（TPP 发行包：`APRS-IS-Feed-1.2.0-Feed-5.6.0-source-clean.zip`）
+- 当前版本：**1.2.1**（TPP 发行包：`APRS-IS-Feed-1.2.1-Feed-5.6.0-source-clean.zip`）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -173,6 +173,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.2.1 | 修复：①压缩坐标解析上限校验 bug（错误上限拒掉东经/南半球全部真实压缩台站，改回真实合法范围 0..68,566,680 并还原标准公式，新增 aprslib 核验的压缩坐标单测 4 条+垃圾拒绝 2 条）；②范围过滤圆心取错（此前用地图视野中心，改取 ATAK 自身位置 SelfMarker 的真实数据点，人走圆心跟着走） |
 | 1.2.0 | 新增：RF 信标同步 TAKserver（CoT 注入 ATAK SA 网络上行，呼号带 SSID）；双向网关（IS→RF 下行，转「显示呼号∪范围内」，30s 节流）；范围过滤改为半径语义且**圆心 = ATAK 自身位置**（2s 跟随、无定位暂停读取、修改/清空实时生效）；范围默认 200→50km；圆心无效（0,0）不误发过滤；压缩坐标解析上限校验（坏报文不上图）；网关文案更新（单向 RF--IS / 双向 RF--IS+IS--RF） |
 | 1.1.1 | 新增：APRS 中继（单发，WIDE 路径语义重编码，呼号=登录呼号，30s 节流，语音 PTT 时分互斥）；「强制开启语音网关」选项（中继与语音同开） |
 | 1.1.0 | 新增：N76 蓝牙 KISS TNC 电台接入（RF 信标上地图）、APRS 网关（RF→IS 上传）、语音网关（蓝牙音频双向）、PTT 上方当前信道/频率显示（READ_SETTINGS 实时同步）；KISS 帧独立工作线程处理（多网关全开读链路不阻塞）、换信道实时显示（poke / READ_SETTINGS / 失败退避重试） |
