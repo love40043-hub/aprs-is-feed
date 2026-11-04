@@ -265,9 +265,12 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         root.addView(hideApfmBox, matchWrap());
 
+        // 网关分组标题（电台 RF ↔ APRS-IS 服务器转发开关）。
+        root.addView(buildLabel("网关"), matchWrap());
+
         // RF→IS gateway: forward radio frames to the APRS-IS server
         uplinkBox = new CheckBox(pluginContext);
-        uplinkBox.setText("网关（电台收到 → 转发服务器）");
+        uplinkBox.setText("电台收到-->转发服务器 RF-->IS");
         uplinkBox.setTextColor(0xFFCCCCCC);
         uplinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         uplinkBox.setPadding(0, dp(2), 0, dp(2));
@@ -278,11 +281,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         root.addView(uplinkBox, matchWrap());
 
-        // 双向网关（IS→RF 下行）：服务器收到的台站转发到电台发射（网关下方）。
+        // IS→RF 下行：服务器收到的台站转发到电台发射（网关下方）。
         // 转发集合 = 服务器按“显示呼号 ∪ 范围”过滤后的台站；与语音共用发射机，
         // 开启时自动关闭语音网关（PTT 期间下行自动跳过）。
         rfDownlinkBox = new CheckBox(pluginContext);
-        rfDownlinkBox.setText("双向网关（服务器 → 电台发射）");
+        rfDownlinkBox.setText("服务器-->电台发射 IS--RF");
         rfDownlinkBox.setTextColor(0xFFCCCCCC);
         rfDownlinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         rfDownlinkBox.setPadding(0, dp(2), 0, dp(10));
@@ -294,8 +297,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(rfDownlinkBox, matchWrap());
 
         TextView uplinkHint = new TextView(pluginContext);
-        uplinkHint.setText("开启网关：为单向，只会 RF--IS；"
-                + "开启双向网关：可以 RF--IS 和 IS--RF");
+        uplinkHint.setText("网关:开启一个是单向转发，RF-->IS或IS--RF,双向转发需要两个都开启，RF<-->IS。");
         uplinkHint.setTextColor(0xFF78909C);
         uplinkHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         uplinkHint.setPadding(0, dp(2), 0, dp(10));
