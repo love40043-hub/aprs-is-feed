@@ -390,7 +390,10 @@ public final class AprsIsManager {
         // 清空后重新请求服务器按当前范围立即重推台站：
         // aprsc 收到新的 # filter 会立刻重新推送圈内活跃台站，
         // 效果等同"断开重连"，无需等待各台站下一轮 beacon。
-        reapplyServerFilter();
+        // 注意：sendLine 是同步网络写，必须在后台线程执行，否则会卡死 UI 主线程。
+        Thread t = new Thread(this::reapplyServerFilter, "aprsfeed-clear-resend");
+        t.setDaemon(true);
+        t.start();
     }
 
     /**
