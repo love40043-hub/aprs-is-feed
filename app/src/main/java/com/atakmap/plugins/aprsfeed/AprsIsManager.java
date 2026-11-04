@@ -387,6 +387,48 @@ public final class AprsIsManager {
         if (display != null) {
             display.clearAll();
         }
+        // 清空后重新请求服务器按当前范围立即重推台站：
+        // aprsc 收到新的 # filter 会立刻重新推送圈内活跃台站，
+        // 效果等同"断开重连"，无需等待各台站下一轮 beacon。
+        reapplyServerFilter();
+    }
+
+    /**
+     * Force re-send the current server filter so the APRS-IS server
+     * immediately re-pushes stations inside the configured range.
+     */
+    private void reapplyServerFilter() {
+        if (client == null || !client.isConnected()) {
+            appendLog("未连接服务器，清空后无法重新请求台站");
+            return;
+        }
+        com.atakmap.coremap.maps.coords.GeoPoint centre = resolveFilterCentre();
+        int rangeKm = AprsIsPrefs.getRangeKm(context);
+        java.util.List<String> calls = AprsIsPrefs.getFilterCalls(context);
+        if (centre == null) {
+            if (rangeKm > 0) {
+                appendLog("无自身位置，范围过滤无法重新下发（等待定位）");
+            }
+            return;
+        }
+        if (rangeKm <= 0) {
+            clearRangeFilterIfApplied(calls);
+            return;
+        }
+        double lat = centre.getLatitude();
+        double lon = centre.getLongitude();
+        String sf = AprsIsPrefs.buildServerFilter(calls, rangeKm, lat, lon);
+        if (sf.isEmpty()) {
+            return;
+        }
+        if (client.sendLine("# filter " + sf)) {
+            filterCenterLat = lat;
+            filterCenterLon = lon;
+            filterRangeKm = rangeKm;
+            Log.i(TAG, "server filter re-sent: " + sf);
+            appendLog("台站已清空，已重新请求服务器推送: 范围 " + rangeKm + "km @ "
+                    + String.format("%.4f,%.4f", lat, lon));
+        }
     }
 
     // ---------------------------------------------------------------------

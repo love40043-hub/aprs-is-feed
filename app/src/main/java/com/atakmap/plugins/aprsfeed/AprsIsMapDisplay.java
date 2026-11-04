@@ -155,27 +155,26 @@ public final class AprsIsMapDisplay {
     }
 
     /**
-     * Refresh the display: remove every APRS-IS marker, then immediately
-     * re-add all cached stations so the full configured range reappears
-     * without waiting for each station's next beacon.
+     * Clear the display and station cache completely. The caller
+     * ({@code AprsIsManager.clearMap}) re-sends the server filter afterwards,
+     * which makes the APRS-IS server immediately re-push stations matching the
+     * current range, so the map refills without waiting for each station's
+     * next beacon.
      */
     public void clearAll() {
+        stations.clear();
         if (mapView == null) {
             return;
         }
         mapView.post(() -> {
             MapGroup g = group;
-            if (g != null) {
-                for (MapItem item : new java.util.ArrayList<>(g.getItems())) {
-                    if (item.getMetaBoolean(META_APRSIS, false)) {
-                        g.removeItem(item);
-                    }
-                }
+            if (g == null) {
+                return;
             }
-            for (StationState st : stations.values()) {
-                upsertMarker(st.uid, st.displayCall,
-                        new GeoPoint(st.lat, st.lon), st.iconPath,
-                        st.comment, st.path);
+            for (MapItem item : new java.util.ArrayList<>(g.getItems())) {
+                if (item.getMetaBoolean(META_APRSIS, false)) {
+                    g.removeItem(item);
+                }
             }
         });
     }
