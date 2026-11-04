@@ -48,9 +48,37 @@ public class AprsIsLineParserTest {
             check("lon west", Math.abs(p3.longitude - (-118.4083)) < 0.001, true);
         }
 
-        // Compressed position
+        // Uncompressed position with timestamp prefix (49°03.50N / 072°01.75W)
         AprsParser.AprsPosition p4 = parse("BG6ABC-1>APRS,TCPIP*:/162640z4903.50N/07201.75W-T032/003A000090G0050");
-        check("compressed / parsed", p4 != null, true);
+        check("uncompressed ts parsed", p4 != null, true);
+
+        // Real APRS compressed position (base91, aprslib-verified):
+        // body = [symtable /][Y 4][X 4][symbol -][speed !!!]
+        // Beijing 39.9N 116.4E: Y=19084392, X=56453233 -> both far above old bogus caps
+        AprsParser.AprsPosition p4a = parse("BG6ABC-1>APRS,TCPIP*:!/:>WWkt33-!!!bj");
+        check("compressed east parsed", p4a != null, true);
+        if (p4a != null) {
+            check("comp lat bj", Math.abs(p4a.latitude - 39.9) < 0.01, true);
+            check("comp lon bj", Math.abs(p4a.longitude - 116.4) < 0.01, true);
+        }
+        // Southern hemisphere + east longitude: Sydney -33.87S 151.21E (Y=47185303)
+        AprsParser.AprsPosition p4b = parse("BG6ABC-1>APRS,TCPIP*:!/_Y\"ktalQ-!!!sy");
+        check("compressed south parsed", p4b != null, true);
+        if (p4b != null) {
+            check("comp lat syd", Math.abs(p4b.latitude - (-33.87)) < 0.01, true);
+            check("comp lon syd", Math.abs(p4b.longitude - 151.21) < 0.01, true);
+        }
+        // Real captured packet: Shijiazhuang 37.97N 114.58E, extended symbol table 'L'
+        AprsParser.AprsPosition p4c = parse("BH3QBH-10>APLRG1,TCPIP*,qAC,T2OREGON:!L;<KvkJFl#  G");
+        check("compressed real sjz parsed", p4c != null, true);
+        if (p4c != null) {
+            check("comp lat sjz", Math.abs(p4c.latitude - 37.97) < 0.01, true);
+            check("comp lon sjz", Math.abs(p4c.longitude - 114.58) < 0.01, true);
+        }
+        // Corrupt compressed coordinates (out of valid range) must be rejected
+        // (8x '|' = base91 91^4 = 68574961 > 68566680 valid ceiling)
+        check("compressed garbage rejected", parse("BG6ABC-1>APRS,TCPIP*:!/||||||||-!!!") == null, true);
+        check("compressed too short rejected", parse("BG6ABC-1>APRS,TCPIP*:!zzzzzzzz/-!!") == null, true);
 
         // Server status line — must be ignored
         check("server # line null", parse("# logresp BG6ABC verified, server T2HNK2") == null, true);
