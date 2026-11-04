@@ -348,8 +348,10 @@ public final class AprsIsManager {
 
     /**
      * Range filter origin: ATAK 自己位置 —— 以人为圆心，人走圆心跟着走。
-     * 用 MapView.getPointWithElevation()（self position，精简版 main.jar 里
-     * SelfMarker.getClickPoint() 不更新，不可用）。坐标无效（NaN/0,0）视为
+     * 用 self marker 的 getPoint()（PointMapItem 的真实地理位置，随定位更新）。
+     * 注意：MapView.getPointWithElevation() 返回的是地图视野中心（不是自身位置，
+     * 用户拖动/缩放地图会导致 filter 圆心乱跳），已弃用；civ 精简版 main.jar 里
+     * SelfMarker.getClickPoint() 不更新，仅作最后兜底。坐标无效（NaN/0,0）视为
      * 未定位，返回 null：范围过滤不启用，且读取暂停等待定位。
      */
     private com.atakmap.coremap.maps.coords.GeoPoint resolveFilterCentre() {
@@ -358,20 +360,19 @@ public final class AprsIsManager {
         }
         com.atakmap.coremap.maps.coords.GeoPoint p = null;
         try {
-            com.atakmap.coremap.maps.coords.GeoPointMetaData self =
-                    mapView.getPointWithElevation();
-            if (self != null && self.get() != null) {
-                p = self.get();
+            com.atakmap.android.maps.Marker m = mapView.getSelfMarker();
+            if (m != null) {
+                p = m.getPoint();
             }
         } catch (Exception ignored) {
         }
         if (p == null) {
-            com.atakmap.android.maps.Marker m = mapView.getSelfMarker();
-            if (m != null) {
-                try {
+            try {
+                com.atakmap.android.maps.Marker m = mapView.getSelfMarker();
+                if (m != null) {
                     p = m.getClickPoint();
-                } catch (Exception ignored) {
                 }
+            } catch (Exception ignored) {
             }
         }
         if (p == null || Double.isNaN(p.getLatitude()) || Double.isNaN(p.getLongitude())
