@@ -118,7 +118,7 @@ Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android 
    - **Login callsign**：你的 APRS-IS 登录呼号
    - **Passcode**：与登录呼号配套的 APRS-IS passcode；**留空 = 只读登录（pass -1）**，多数服务器接受
    - **Show callsigns**：过滤呼号，见上表规则（只填基呼号则显示该呼号全部后缀台站）
-3. **START** 开始接收；状态栏显示 `connected · 服务器:端口`；**STOP** 断开；**CLEAR MAP** 清空台站
+3. **START** 开始接收；状态栏显示 `connected · 服务器:端口`；**STOP** 断开；**CLEAR MAP** 清空地图台站并**立即向服务器重新请求当前范围推送**（等效断开重连，圈内台站很快重新上地图）
 
 ### 2. 电台接入与 APRS 网关（RF）
 
@@ -180,9 +180,15 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 | 1.1.0 | 新增：N76 蓝牙 KISS TNC 电台接入（RF 信标上地图）、APRS 网关（RF→IS 上传）、语音网关（蓝牙音频双向）、PTT 上方当前信道/频率显示（READ_SETTINGS 实时同步）；KISS 帧独立工作线程处理（多网关全开读链路不阻塞）、换信道实时显示（poke / READ_SETTINGS / 失败退避重试） |
 | 1.0.x | 纯接收型 APRS-IS 位置信标：服务器自定义（IPv6 优先 + IPv4 回退）、登录呼号/Passcode、呼号过滤、标准 APRS 符号图标、断线重连、过期清理 |
 
-## 验证记录（1.2.0，本机）
+## 验证记录（1.2.2，本机）
 
 - 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**，145 个 class
+- 压缩坐标修复（1.2.1）：旧上限把东经/南半球全部真实压缩台站拒收；用 aprslib 官方库解析真实报文反证标准公式
+  （`lat=90-Y/380926`、`lon=-180+X/190463`，合法范围 0..68,566,680），单测 4 条 aprslib 核验压缩用例 + 2 条垃圾拒绝全绿
+- filter 圆心修复（1.2.1）：此前 `MapView.getPointWithElevation()` 返回地图视野中心（实测圆心偏南约 110km），
+  改取 ATAK 自身位置 SelfMarker 的真实数据点；500km 实测台站全部落圈内、拖动地图圆心不漂移
+- 清空地图（1.2.2）：点击后清空台站并立即向服务器重发当前范围 filter，服务器随即重推圈内活跃台站（等效断开重连）；
+  filter 重发在**后台线程**执行——`sendLine()` 为同步网络写，若在主线程调用会卡死 UI（1.2.3 真机 ANR 已复现并修复）
 - 双向网关实测（2026-11-02/03）：开启「读取服务器数据 + 双向网关」，服务器数据正常经电台发射（IS--RF 正常）
 - 范围过滤实测：范围 = 半径（`r/圆心/范围km`）；圆心取 ATAK 自身位置（`MapView.getPointWithElevation()`，
   civ 精简版 SelfMarker.getClickPoint 不可用）；无自身定位暂停读取、定位后自动恢复；
