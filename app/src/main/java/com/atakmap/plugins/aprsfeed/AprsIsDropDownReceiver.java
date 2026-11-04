@@ -512,14 +512,14 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 dp(44), 1f));
 
         Button clearButton = new Button(pluginContext);
-        clearButton.setText("清空地图");
+        clearButton.setText("刷新地图");
         clearButton.setTextColor(Color.WHITE);
         clearButton.setBackgroundColor(0xFF455A64);
         clearButton.setOnClickListener(v -> {
             if (manager != null) {
                 manager.clearMap();
             }
-            toast("APRS-IS markers cleared");
+            toast("APRS-IS 台站已刷新重画");
         });
         buttons.addView(clearButton, new LinearLayout.LayoutParams(0,
                 dp(44), 1f));

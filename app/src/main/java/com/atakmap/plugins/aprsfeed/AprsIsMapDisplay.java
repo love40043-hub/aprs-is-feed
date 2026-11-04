@@ -46,17 +46,23 @@ public final class AprsIsMapDisplay {
     private static final class StationState {
         final String uid;
         final String displayCall;
+        final double lat;
+        final double lon;
         volatile long lastSeenMs;
         volatile String iconPath;
         volatile String path;
+        volatile String comment;
 
-        StationState(String uid, String displayCall, long lastSeenMs,
-                     String iconPath, String path) {
+        StationState(String uid, String displayCall, double lat, double lon,
+                     long lastSeenMs, String iconPath, String path, String comment) {
             this.uid = uid;
             this.displayCall = displayCall;
+            this.lat = lat;
+            this.lon = lon;
             this.lastSeenMs = lastSeenMs;
             this.iconPath = iconPath;
             this.path = path != null ? path : "";
+            this.comment = comment != null ? comment : "";
         }
     }
 
@@ -73,7 +79,8 @@ public final class AprsIsMapDisplay {
         final String uid = UID_PREFIX + pos.sourceCall;
         final String iconPath = AprsSymbolMapper.iconsetPath(pos.symbolTable, pos.symbolCode);
         stations.put(uid, new StationState(uid, pos.sourceCall,
-                System.currentTimeMillis(), iconPath, pos.path));
+                pos.latitude, pos.longitude, System.currentTimeMillis(),
+                iconPath, pos.path, pos.comment));
         final GeoPoint gp = new GeoPoint(pos.latitude, pos.longitude);
         final String comment = pos.comment != null ? pos.comment : "";
         final String path = pos.path != null ? pos.path : "";
@@ -147,21 +154,28 @@ public final class AprsIsMapDisplay {
         }
     }
 
-    /** Remove every APRS-IS marker and clear state. */
+    /**
+     * Refresh the display: remove every APRS-IS marker, then immediately
+     * re-add all cached stations so the full configured range reappears
+     * without waiting for each station's next beacon.
+     */
     public void clearAll() {
-        stations.clear();
         if (mapView == null) {
             return;
         }
         mapView.post(() -> {
             MapGroup g = group;
-            if (g == null) {
-                return;
-            }
-            for (MapItem item : new java.util.ArrayList<>(g.getItems())) {
-                if (item.getMetaBoolean(META_APRSIS, false)) {
-                    g.removeItem(item);
+            if (g != null) {
+                for (MapItem item : new java.util.ArrayList<>(g.getItems())) {
+                    if (item.getMetaBoolean(META_APRSIS, false)) {
+                        g.removeItem(item);
+                    }
                 }
+            }
+            for (StationState st : stations.values()) {
+                upsertMarker(st.uid, st.displayCall,
+                        new GeoPoint(st.lat, st.lon), st.iconPath,
+                        st.comment, st.path);
             }
         });
     }
