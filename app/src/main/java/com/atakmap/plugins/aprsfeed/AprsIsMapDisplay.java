@@ -6,6 +6,8 @@ import android.util.Log;
 
 import com.atakmap.android.icons.UserIcon;
 import com.atakmap.android.maps.DefaultMapGroup;
+import com.atakmap.android.maps.MapEvent;
+import com.atakmap.android.maps.MapEventDispatcher;
 import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapItem;
 import com.atakmap.android.maps.MapView;
@@ -48,6 +50,13 @@ public final class AprsIsMapDisplay {
     private static final long AGE_CHECK_INTERVAL_MS = 20000L;
     /** 路径连线保留时长：10 分钟无更新自动消失。 */
     private static final long LINK_TTL_MS = 10 * 60 * 1000L;
+    /**
+     * 终端移动超过该距离（米）才把「连到本机」的线端点挪到新位置，防 GPS 抖动
+     * 反复重绘；末端跳与 0 跳直连都用这个阈值。
+     */
+    private static final double SELF_MOVE_THRESHOLD_M = 10.0;
+    /** 本机位置跟随的轮询周期：2 秒（MAP_MOVED 事件之外的兜底）。 */
+    private static final long SELF_CHECK_INTERVAL_MS = 2000L;
     private static final int ICON_TARGET_PX = 36;
     /** 连线颜色（橙红，与参考图一致）——经中继转发的路径。 */
     private static final int LINK_STROKE_COLOR = 0xFFFF5722;
@@ -68,6 +77,15 @@ public final class AprsIsMapDisplay {
      */
     private volatile boolean sweeperStarted;
     private final Runnable ageSweeper = this::sweepStaleStations;
+    /** 本机位置跟随是否已启动（幂等）。 */
+    private volatile boolean selfTrackerStarted;
+    /** 最近一次已用于画线的本机位置，用于 10 米阈值判定。 */
+    private volatile GeoPoint lastSelfPoint;
+    /** 刷新节流时间戳：MAP_MOVED 高频触发时最多 1 秒刷新一次。 */
+    private volatile long lastSelfRefreshMs;
+    private final Runnable selfTracker = this::refreshSelfEndpoints;
+    /** MAP_MOVED 监听器（dispose 时注销）。 */
+    private MapEventDispatcher.MapEventDispatchListener mapMovedListener;
 
     private static final class StationState {
         final String uid;
@@ -118,6 +136,9 @@ public final class AprsIsMapDisplay {
         // 一创建就启动老化扫描：不管之后是连 APRS-IS 服务器还是只连蓝牙
         // 电台收 RF，连线和站台都要能按 TTL 老化消失。
         startSweeper();
+        // 终端移动时，连到本机的那一段（直连 / 末端跳）要跟着挪，否则线会
+        // 一直指在收到该信标那一刻的位置上。
+        startSelfTracker();
     }
 
     /** Record one parsed position (APRS-IS network source — never draws a path link). */
@@ -368,9 +389,6 @@ public final class AprsIsMapDisplay {
      * is the AX.25 destination, not a relay, so it is skipped. Unfilled
      * {@code WIDE1-1}/{@code WIDE2-1} placeholders and {@code TCPIP}/{@code qA*}
      * server markers are skipped as well — they carry no location.</p>
-     *
-     * Missing digipeater callsigns are collected into {@code missingOut} for
-     * logging only (they never contribute a point).
      */
     private List<GeoPoint> buildLinkPoints(GeoPoint src, String pathRaw,
                                            List<String> missingOut) {
@@ -440,6 +458,99 @@ public final class AprsIsMapDisplay {
         }
         sweeperStarted = true;
         mapView.postDelayed(ageSweeper, AGE_CHECK_INTERVAL_MS);
+    }
+
+    /**
+     * 启动本机位置跟随。幂等。
+     *
+     * <p>两条触发来源：{@link MapEvent#MAP_MOVED}（地图自身重定位，跟随模式下
+     * GPS 移动会让地图居中，事件即时到达）＋ 每 2 秒轮询 self marker 兜底。
+     * 只有位移超过 {@link #SELF_MOVE_THRESHOLD_M} 才真正改点。</p>
+     */
+    private void startSelfTracker() {
+        if (mapView == null || selfTrackerStarted) {
+            return;
+        }
+        selfTrackerStarted = true;
+        try {
+            // 事件只做一次轻量刷新，不参与轮询调度：否则每次 MAP_MOVED 都会
+            // 追加一条 2 秒轮询链，链数无限累积。
+            mapMovedListener = event -> mapView.post(this::doRefreshSelfEndpoints);
+            MapEventDispatcher d = mapView.getMapEventDispatcher();
+            if (d != null) {
+                d.addMapEventListener(MapEvent.MAP_MOVED, mapMovedListener);
+            }
+        } catch (Exception e) {
+            // 事件通道不可用不影响功能：2 秒轮询仍会刷新
+            Log.w(TAG, "map event listener unavailable: " + e.getMessage());
+        }
+        mapView.postDelayed(selfTracker, SELF_CHECK_INTERVAL_MS);
+    }
+
+    /**
+     * 轮询入口：刷新一次端点，并排下一次检查（全生命周期只有这一条链）。
+     *
+     * <p>只在 UI 线程执行。不动 {@link LinkState#lastUpdateMs}，所以 10 分钟
+     * 老化计时不受影响。</p>
+     */
+    private void refreshSelfEndpoints() {
+        doRefreshSelfEndpoints();
+        if (mapView != null) {
+            mapView.postDelayed(selfTracker, SELF_CHECK_INTERVAL_MS);
+        }
+    }
+
+    /**
+     * 纯刷新逻辑：位移超过 10 米才改点；1 秒内重复调用直接返回（MAP_MOVED
+     * 在拖图 / 跟随移动时可能高频到达）。
+     */
+    private void doRefreshSelfEndpoints() {
+        long now = System.currentTimeMillis();
+        if (now - lastSelfRefreshMs < 1000L) {
+            return;
+        }
+        lastSelfRefreshMs = now;
+        try {
+            if (mapView != null && !links.isEmpty()
+                    && AprsIsPrefs.getPathLinkEnabled(context)) {
+                GeoPoint self = selfPoint();
+                if (self != null) {
+                    GeoPoint last = lastSelfPoint;
+                    if (last == null
+                            || last.distanceTo(self) >= SELF_MOVE_THRESHOLD_M) {
+                        lastSelfPoint = self;
+                        applySelfEndpoint(self);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "self endpoint refresh failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 只替换端点坐标：不重建 Polyline、不重置样式与 10 分钟计时，也不碰
+     * 「源站 → 中继」那段橙红线。
+     */
+    private void applySelfEndpoint(GeoPoint self) {
+        for (LinkState ls : links.values()) {
+            if (ls == null || ls.line == null) {
+                continue;
+            }
+            if (ls.hopLine != null) {
+                // 中继链：第二段是 [末端中继, 本机]
+                GeoPoint[] hp = ls.hopLine.getPoints();
+                if (hp != null && hp.length == 2 && hp[0] != null) {
+                    ls.hopLine.setPoints(new GeoPoint[]{hp[0], self});
+                }
+            } else if ("direct".equals(ls.line.getMetaString("linkMode", ""))) {
+                // 0 跳直连：[源站, 本机]
+                GeoPoint[] p = ls.line.getPoints();
+                if (p != null && p.length == 2 && p[0] != null) {
+                    ls.line.setPoints(new GeoPoint[]{p[0], self});
+                }
+            }
+        }
     }
 
     /** 关闭路径显示开关时立即清除全部已画连线（不等 10 分钟过期）。 */
@@ -530,7 +641,19 @@ public final class AprsIsMapDisplay {
     public void dispose() {
         if (mapView != null) {
             mapView.removeCallbacks(ageSweeper);
+            mapView.removeCallbacks(selfTracker);
+            try {
+                MapEventDispatcher d = mapView.getMapEventDispatcher();
+                if (d != null && mapMovedListener != null) {
+                    d.removeMapEventListener(MapEvent.MAP_MOVED, mapMovedListener);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "map event listener removal failed: " + e.getMessage());
+            }
         }
+        mapMovedListener = null;
+        selfTrackerStarted = false;
+        lastSelfPoint = null;
         sweeperStarted = false;
         clearAll();
     }
