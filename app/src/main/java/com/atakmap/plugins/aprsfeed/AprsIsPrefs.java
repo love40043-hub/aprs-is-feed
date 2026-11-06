@@ -30,8 +30,8 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_FILTER_CALLS = "aprsfeed_filter_calls";
     public static final String PREF_APRSIS_RANGE_KM = "aprsfeed_range_km";
     public static final String PREF_APRSIS_HIDE_APFM = "aprsfeed_hide_apfm";
-    /** 地图上显示 RF 路径连线（源站 → 实际中继过的 digipeater）。默认开。
-     *  只画电台（RF）收到的包，APRS-IS 网络数据一律不画。 */
+    /** 地图上显示 RF 路径连线（源站 → 实际中继过的 digipeater）。默认关，
+     *  需在设置里手动启用。只画电台（RF）收到的包，APRS-IS 网络数据一律不画。 */
     public static final String PREF_APRSIS_PATH_LINK = "aprsfeed_path_link";
     /** Master receive switch: when OFF, the client still connects to the server
      * but does NOT consume any data pushed by it (no map display, no data LOG). */
@@ -331,9 +331,12 @@ public final class AprsIsPrefs {
         set(context, PREF_APRSIS_HIDE_APFM, String.valueOf(hide));
     }
 
-    /** RF 路径连线开关（只对电台收到的包生效，网络数据不画）。默认开。 */
+    /**
+     * RF 路径连线开关（只对电台收到的包生效，网络数据永不画线）。
+     * 默认关：必须在设置里手动启用，收到的 RF 信标才会画连线。
+     */
     public static boolean getPathLinkEnabled(Context context) {
-        return Boolean.parseBoolean(get(context, PREF_APRSIS_PATH_LINK, "true"));
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_PATH_LINK, "false"));
     }
 
     public static void setPathLinkEnabled(Context context, boolean on) {
