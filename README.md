@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.2.3**（TPP 发行包：`APRS-IS-Feed-1.2.3-Feed-5.6.0-source-clean.zip`）
+- 当前版本：**1.2.3**（TPP 发行包：`APRS-IS-Feed-1.2.3-Feed-5.6.0-source-clean.zip`，发行说明见 [`RELEASE-1.2.3.md`](RELEASE-1.2.3.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -58,7 +58,7 @@ app/src/main/java/com/atakmap/plugins/aprsfeed/
 ├── AprsIsClient.java             # APRS-IS TCP 客户端（IPv6 优先多地址回退 + 登录 + filter 下发）
 ├── AprsIsFilter.java             # 客户端呼号匹配（基呼号=全后缀 / 精确后缀）
 ├── AprsIsLineParser.java         # TNC2 行解析 → AprsParser
-├── AprsIsMapDisplay.java         # Marker 创建/更新/过期清理，APRS 符号图标
+├── AprsIsMapDisplay.java         # Marker 创建/更新/过期清理、RF 路径连线与终点跟随
 ├── AprsIsPrefs.java              # 偏好（ATAK 默认 SharedPreferences，aprsfeed_* 前缀）
 ├── AprsCotInjector.java          # RF 信标 → CoT 注入 ATAK SA 网络（TAKserver 上行，30s 节流）
 ├── TncBluetoothClient.java       # 蓝牙 SPP KISS TNC：连接/重连、私有协议与 KISS 帧分流、kissWorker 独立线程、RF→IS 上传
@@ -182,9 +182,9 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 | 1.1.0 | 新增：N76 蓝牙 KISS TNC 电台接入（RF 信标上地图）、APRS 网关（RF→IS 上传）、语音网关（蓝牙音频双向）、PTT 上方当前信道/频率显示（READ_SETTINGS 实时同步）；KISS 帧独立工作线程处理（多网关全开读链路不阻塞）、换信道实时显示（poke / READ_SETTINGS / 失败退避重试） |
 | 1.0.x | 纯接收型 APRS-IS 位置信标：服务器自定义（IPv6 优先 + IPv4 回退）、登录呼号/Passcode、呼号过滤、标准 APRS 符号图标、断线重连、过期清理 |
 
-## 验证记录（1.2.2，本机）
+## 验证记录（1.2.2 / 1.2.3，本机）
 
-- 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**，145 个 class
+- 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**
 - 压缩坐标修复（1.2.1）：旧上限把东经/南半球全部真实压缩台站拒收；用 aprslib 官方库解析真实报文反证标准公式
   （`lat=90-Y/380926`、`lon=-180+X/190463`，合法范围 0..68,566,680），单测 4 条 aprslib 核验压缩用例 + 2 条垃圾拒绝全绿
 - filter 圆心修复（1.2.1）：此前 `MapView.getPointWithElevation()` 返回地图视野中心（实测圆心偏南约 110km），
@@ -204,8 +204,10 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
   （`settings chA=.. chB=.. vfoX=.. -> channel=N`）；KISS 事件订阅在固件被拒（`register event N not acked`），
   轮询 + poke 路径为最终方案
 - 网络事实：部分运营商网络 IPv4→APRS-IS:14580 被拦、IPv6 可达；客户端已实现 IPv6 优先 + IPv4 回退
+- AX.25 位解析修复（1.2.3）：扩展位 E = **0x01**（原错 0x40）、H bit（`*`）= **0x80**（原错 0x20）；
+  修复后 `KissProbe` 输出含 `BH6IDD-1*`，末端中继不再被误判为直连
 - RF 连线参数调整（1.2.3）：连线老化 3→**10 分钟**、站台老化默认 30→**61 分钟**、「显示 RF 连线」默认**开启**；
   中继缺坐标时跳过该节点并写日志「缺少DIGI坐标」（纯日志，不改变画线）；
-  全量源码 javac 对真实 `main.jar` 编译 **EXIT=0**（76 class），TPP 源码包 11 项独立断言全过
+  全量源码 javac 对真实 `main.jar` 编译 **EXIT=0**（76 class），TPP 源码包独立断言 13 项全过（含 `SELF_TRACK`）
 - 连线终点跟随（1.2.3）：`MAP_MOVED` + 2 秒轮询 self marker，位移 ≥10 米才 `setPoints` 改端点，
   不重建 Polyline、不重置 10 分钟老化；事件只做单次轻量刷新，轮询链全生命周期仅一条（防叠加）
