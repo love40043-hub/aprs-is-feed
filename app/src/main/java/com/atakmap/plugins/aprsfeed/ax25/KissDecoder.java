@@ -98,42 +98,53 @@ public final class KissDecoder {
      * line. Only UI frames ({@code 0x03}/{@code 0x13}) with APRS payloads are
      * emitted.
      *
-     * <p>Two address-bit layouts are supported, because real-world radios differ:
+     * <p>Standard AX.25 address/SSID byte layout (ax25.net / APRS 1.01):
      * <ul>
-     *   <li><b>Standard AX.25</b> (ax25.net): SSID in bits 0-3, "last address" in
-     *   bit 6 ({@code 0x40}), has-been-repeated in bit 5 ({@code 0x20}).</li>
-     *   <li><b>VGC / UV-Pro layout</b> (used by the VR-N76): reserved bits 5-6
-     *   preset, SSID in bits 1-4, "last address" in bit 0 ({@code 0x01}).</li>
+     *   <li>bit 0 ({@code 0x01}) — extension bit: 1 marks the last address block;</li>
+     *   <li>bits 1-4 — SSID (shift 1);</li>
+     *   <li>bits 5-6 — reserved, must be 0;</li>
+     *   <li>bit 7 ({@code 0x80}) — C bit on source/destination, and the
+     *   "has been repeated" flag on digipeater addresses — this is what APRS
+     *   renders as {@code *}.</li>
      * </ul>
-     * The standard layout is tried first; if it cannot yield a valid UI frame,
-     * the VGC layout is tried.</p>
+     * A second pass that ignores the H bit is kept as a fallback for radios that
+     * do not set bit 7 on repeated digipeaters.</p>
      */
     static String decodeAx25(byte[] ax25) {
-        String line = decodeAx25(ax25, 0x40, 0, true);
+        // 标准布局：E bit=bit0，SSID 在 bit1-4，H bit=bit7（APRS 的 * 就是它）。
+        String line = decodeAx25(ax25, 0x01, 1, 0x80);
         if (line != null) {
             return line;
         }
-        return decodeAx25(ax25, 0x01, 1, false);
+        // 回退：地址结构相同，但 H bit 不按标准置位（不标注 *）。
+        return decodeAx25(ax25, 0x01, 1, 0);
     }
 
     /**
-     * @param lastMask bit that marks the final address block
+     * @param lastMask  bit (in the SSID byte) that marks the final address block
      * @param ssidShift shift applied to the SSID byte before masking the SSID
-     * @param useHBit   whether bit 5 ({@code 0x20}) marks a digipeater as used (*)
+     * @param hBitMask  bit that marks a digipeater as already repeated ({@code *});
+     *                  {@code 0} disables the marker. Only the 3rd and later
+     *                  addresses are ever marked — bit 7 on source/destination is
+     *                  the AX.25 C bit, not a repeat flag.
      */
     private static String decodeAx25(byte[] ax25, int lastMask, int ssidShift,
-                                     boolean useHBit) {
+                                     int hBitMask) {
         if (ax25 == null || ax25.length < 15) {
             return null;
         }
         List<String> addrs = new ArrayList<>();
         int i = 0;
+        int idx = 0;
         while (i + 7 <= ax25.length) {
             byte[] block = new byte[7];
             System.arraycopy(ax25, i, block, 0, 7);
             boolean lastAddr = (block[6] & lastMask) != 0;
-            addrs.add(decodeAddrBlock(block, ssidShift, useHBit));
+            // 前两个地址是目的/源，它们的 bit7 是 C bit，不能当作“已转发”标记
+            int hMask = idx >= 2 ? hBitMask : 0;
+            addrs.add(decodeAddrBlock(block, ssidShift, hMask));
             i += 7;
+            idx++;
             if (lastAddr) {
                 break;
             }
@@ -169,7 +180,7 @@ public final class KissDecoder {
      * has-been-repeated bit is set (path marker used by APRS).
      */
     private static String decodeAddrBlock(byte[] block, int ssidShift,
-                                          boolean useHBit) {
+                                          int hBitMask) {
         StringBuilder call = new StringBuilder(9);
         for (int k = 0; k < 6; k++) {
             char c = (char) ((block[k] & 0xFF) >> 1);
@@ -179,7 +190,7 @@ public final class KissDecoder {
             call.setLength(call.length() - 1);
         }
         int ssid = ((block[6] & 0xFF) >> ssidShift) & 0x0F;
-        boolean used = useHBit && (block[6] & 0x20) != 0;
+        boolean used = hBitMask != 0 && (block[6] & hBitMask) != 0;
         if (ssid > 0) {
             call.append('-').append(ssid);
         }
