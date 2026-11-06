@@ -42,16 +42,16 @@ public final class AprsIsMapDisplay {
     private static final String META_APRSIS_LINK = "uvpro_aprsis_link";
     private static final String UID_PREFIX = "APRSIS-";
     /**
-     * 老化扫描周期：20 秒。连线 TTL 是 3 分钟，若用 60 秒扫描，线最坏会多留
-     * 一分钟；20 秒扫描让“3 分钟”实际落在 3:00~3:20。
+     * 老化扫描周期：20 秒。连线 TTL 是 10 分钟，20 秒扫描让“10 分钟”实际落在
+     * 10:00~10:20，站台老化同理。
      */
     private static final long AGE_CHECK_INTERVAL_MS = 20000L;
-    /** 路径连线保留时长：3 分钟无更新自动消失。 */
-    private static final long LINK_TTL_MS = 3 * 60 * 1000L;
+    /** 路径连线保留时长：10 分钟无更新自动消失。 */
+    private static final long LINK_TTL_MS = 10 * 60 * 1000L;
     private static final int ICON_TARGET_PX = 36;
     /** 连线颜色（橙红，与参考图一致）——经中继转发的路径。 */
     private static final int LINK_STROKE_COLOR = 0xFFFF5722;
-    /** 直连（0 跳）和「末端中继→本机」两段连线颜色：青蓝。 */
+    /** 直连（0 跳，没经过任何中继）连线颜色：青蓝，与中继链区分。 */
     private static final int LINK_DIRECT_COLOR = 0xFF00E5FF;
 
     private final MapView mapView;
@@ -220,12 +220,11 @@ public final class AprsIsMapDisplay {
     }
 
     /**
-     * Update the "current path" line(s) of one source station.
+     * Update the "current path" line of one source station.
      *
-     * <p>Rules: one source stays one path. 经中继时画两段：
-     * 源站→具名中继链（橙红虚线）+ 末端中继→本机（蓝色点线）；0 跳时只画
-     * 源站→本机（蓝色点线）。路径变化时旧线当场删除重画；无更新超过
-     * {@link #LINK_TTL_MS} 由 {@link #sweepStaleStations()} 清除。</p>
+     * <p>Rules: one line per source station; if the path changes within the TTL
+     * the old line is removed immediately and redrawn; a line with no update for
+     * {@link #LINK_TTL_MS} is swept away by {@link #sweepStaleStations()}.</p>
      */
     private void updateLink(String srcCall, GeoPoint src, String pathRaw) {
         if (src == null || srcCall == null || srcCall.isEmpty()) {
@@ -236,7 +235,15 @@ public final class AprsIsMapDisplay {
             return;
         }
         String key = callKey(srcCall);
-        List<GeoPoint> pts = buildLinkPoints(src, pathRaw);
+        List<String> missingDigis = new ArrayList<>();
+        List<GeoPoint> pts = buildLinkPoints(src, pathRaw, missingDigis);
+        if (!missingDigis.isEmpty()) {
+            // 纯日志，不影响画线：记录哪些中继没有坐标
+            Log.d(TAG, (pts.size() < 2
+                    ? "缺少DIGI坐标，此条信息纯日志，不画线: "
+                    : "缺少DIGI坐标，已跳过该中继继续连线: ")
+                    + srcCall + " 路径 " + pathRaw + " 缺坐标 " + missingDigis);
+        }
         boolean direct = false;
         GeoPoint hopEnd = null;
         if (pts.size() < 2 && isDirectPath(pathRaw)) {
@@ -264,7 +271,7 @@ public final class AprsIsMapDisplay {
                 ? directSignature(src, pts.get(1))
                 : linkSignature(pts) + hopSignature(hopEnd);
         if (old != null && sig.equals(old.signature)) {
-            old.lastUpdateMs = now;   // 路径没变，只续期 3 分钟
+            old.lastUpdateMs = now;   // 路径没变，只续期 10 分钟
             return;
         }
         if (old != null) {
@@ -361,8 +368,12 @@ public final class AprsIsMapDisplay {
      * is the AX.25 destination, not a relay, so it is skipped. Unfilled
      * {@code WIDE1-1}/{@code WIDE2-1} placeholders and {@code TCPIP}/{@code qA*}
      * server markers are skipped as well — they carry no location.</p>
+     *
+     * Missing digipeater callsigns are collected into {@code missingOut} for
+     * logging only (they never contribute a point).
      */
-    private List<GeoPoint> buildLinkPoints(GeoPoint src, String pathRaw) {
+    private List<GeoPoint> buildLinkPoints(GeoPoint src, String pathRaw,
+                                           List<String> missingOut) {
         List<GeoPoint> pts = new ArrayList<>();
         pts.add(src);
         if (pathRaw == null || pathRaw.isEmpty()) {
@@ -385,7 +396,10 @@ public final class AprsIsMapDisplay {
             }
             StationState st = byCallUpper.get(up);
             if (st == null) {
-                continue;                       // relay never beaconed a position
+                if (missingOut != null) {
+                    missingOut.add(up);         // relay never beaconed a position
+                }
+                continue;
             }
             pts.add(new GeoPoint(st.lat, st.lon));
         }
@@ -428,7 +442,7 @@ public final class AprsIsMapDisplay {
         mapView.postDelayed(ageSweeper, AGE_CHECK_INTERVAL_MS);
     }
 
-    /** 关闭路径显示开关时立即清除全部已画连线（不等 3 分钟过期）。 */
+    /** 关闭路径显示开关时立即清除全部已画连线（不等 10 分钟过期）。 */
     public void clearLinks() {
         List<Polyline> toRemove = new ArrayList<>();
         for (LinkState ls : links.values()) {
@@ -548,7 +562,7 @@ public final class AprsIsMapDisplay {
                     Log.d(TAG, "stale removed: " + item.getTitle());
                 }
             }
-            // 路径连线：3 分钟无更新自动消失（站台仍按 30 分钟老化）
+            // 路径连线：10 分钟无更新自动消失；站台仍按设置分钟数（默认 61 分钟）老化
             long linkCutoff = System.currentTimeMillis() - LINK_TTL_MS;
             for (Map.Entry<String, LinkState> e
                     : new java.util.ArrayList<>(links.entrySet())) {
