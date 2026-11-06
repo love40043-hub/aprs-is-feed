@@ -62,6 +62,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText rangeField;
     private CheckBox receiveBox;
     private CheckBox hideApfmBox;
+    private CheckBox pathLinkBox;
     private CheckBox uplinkBox;
     private CheckBox rfDownlinkBox;
     private CheckBox voiceBox;
@@ -120,6 +121,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             onStatus(manager.getLastStatus());
         }
         syncApfmBox();
+        syncPathLinkBox();
         syncUplinkBox();
         syncVoiceBox();
         syncDigiBox();
@@ -264,6 +266,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         root.addView(hideApfmBox, matchWrap());
+
+        // RF 连线：直连（0 跳，连到本机）+ 中继路径（连到实际转发过的中继站）。
+        // 网络(APRS-IS)数据一律不画——它的 path 只是 TCPIP/qAC 服务器标记。
+        pathLinkBox = new CheckBox(pluginContext);
+        pathLinkBox.setText("显示 RF 连线（直连与中继路径）");
+        pathLinkBox.setTextColor(0xFFCCCCCC);
+        pathLinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        pathLinkBox.setPadding(0, dp(2), 0, dp(10));
+        pathLinkBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setPathLinkEnabled(checked);
+            }
+        });
+        root.addView(pathLinkBox, matchWrap());
 
         // 网关分组标题（电台 RF ↔ APRS-IS 服务器转发开关）。
         root.addView(buildLabel("网关"), matchWrap());
@@ -670,6 +686,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         hideApfmBox.setOnCheckedChangeListener((b, c) -> {
             if (manager != null) {
                 manager.setHideApfm(c);
+            }
+        });
+    }
+
+    /** Syncs the RF 路径连线 checkbox with the manager state without re-triggering it. */
+    private void syncPathLinkBox() {
+        if (pathLinkBox == null) {
+            return;
+        }
+        boolean checked = manager != null && manager.isPathLinkEnabled();
+        if (pathLinkBox.isChecked() == checked) {
+            return;
+        }
+        pathLinkBox.setOnCheckedChangeListener(null);
+        pathLinkBox.setChecked(checked);
+        pathLinkBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setPathLinkEnabled(c);
             }
         });
     }
@@ -1184,6 +1218,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         filterField = null;
         rangeField = null;
         hideApfmBox = null;
+        pathLinkBox = null;
         statusView = null;
         toggleButton = null;
         logView = null;
