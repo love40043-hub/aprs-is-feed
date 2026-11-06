@@ -1,21 +1,21 @@
 package com.atakmap.plugins.aprsfeed;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.util.Log;
 
-import com.atakmap.android.maps.BasicShape;
+import com.atakmap.android.icons.UserIcon;
 import com.atakmap.android.maps.DefaultMapGroup;
-import com.atakmap.android.maps.Icon;
-import com.atakmap.android.maps.IconUtilities;
 import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapItem;
 import com.atakmap.android.maps.MapView;
 import com.atakmap.android.maps.Marker;
 import com.atakmap.android.maps.Polyline;
 import com.atakmap.android.maps.Shape;
-import com.atakmap.android.maps.UserIcon;
-import com.atakmap.android.util.ProfileUtils;
+import com.atakmap.android.util.IconUtilities;
+import com.atakmap.coremap.maps.assets.Icon;
 import com.atakmap.coremap.maps.coords.GeoPoint;
+import com.atakmap.plugins.aprsfeed.ax25.AprsSymbolMapper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,16 +24,16 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Draws every APRS station reported by the APRS-IS feeder as a blue marker on
- * a dedicated map group, plus optional RF path links (source station →
- * digipeaters that actually relayed the packet).
+ * Renders APRS-IS stations on the ATAK map using standard APRS symbols.
  *
- * <p>Stations stay for {@code getStaleMinutes()} minutes after the last
- * position update; RF path links stay for {@link #LINK_TTL_MS} (3 minutes).</p>
+ * <p>Each station call+SSID becomes one {@link Marker} under a dedicated map group
+ * ({@code UV-Pro APRS-IS}). Markers are created/updated on the UI thread via
+ * {@link MapView#post}. Stations that stop reporting are aged out after the
+ * configured stale interval (see {@link AprsIsPrefs#getStaleMinutes}).</p>
  */
-public class AprsIsMapDisplay {
+public final class AprsIsMapDisplay {
 
-    private static final String TAG = "AprsIsMapDisplay";
+    private static final String TAG = "APRSFeed.APRSIS.Map";
 
     public static final String MAP_GROUP_NAME = "UV-Pro APRS-IS";
     private static final String META_APRSIS = "uvpro_aprsis_station";
@@ -381,6 +381,29 @@ public class AprsIsMapDisplay {
         mapView.postDelayed(ageSweeper, AGE_CHECK_INTERVAL_MS);
     }
 
+    /** 关闭路径显示开关时立即清除全部已画连线（不等 3 分钟过期）。 */
+    public void clearLinks() {
+        List<Polyline> toRemove = new ArrayList<>();
+        for (LinkState ls : links.values()) {
+            if (ls != null && ls.line != null) {
+                toRemove.add(ls.line);
+            }
+        }
+        links.clear();
+        if (mapView == null || toRemove.isEmpty()) {
+            return;
+        }
+        mapView.post(() -> {
+            MapGroup g = group;
+            if (g == null) {
+                return;
+            }
+            for (Polyline p : toRemove) {
+                g.removeItem(p);
+            }
+        });
+    }
+
     /**
      * Clear the display and station cache completely. The caller
      * ({@code AprsIsManager.clearMap}) re-sends the server filter afterwards,
@@ -427,8 +450,8 @@ public class AprsIsMapDisplay {
                 if (!item.getMetaBoolean(META_APRSIS, false)) {
                     continue;
                 }
-                String p = item.getMetaString(META_APRS_PATH, "");
-                if (p != null && p.toUpperCase(java.util.Locale.US).contains(needle)) {
+                String path = item.getMetaString(META_APRS_PATH, "");
+                if (path.toUpperCase(java.util.Locale.US).contains(needle)) {
                     g.removeItem(item);
                     stations.remove(item.getUID());
                     Log.d(TAG, "path filter removed: " + item.getTitle());
