@@ -46,7 +46,7 @@ public final class AprsIsMapDisplay {
      * 一分钟；20 秒扫描让“3 分钟”实际落在 3:00~3:20。
      */
     private static final long AGE_CHECK_INTERVAL_MS = 20000L;
-    /** 路径连线保留时长：3 分钟无更新自动消失。 */
+    /** 路径连线保留时长：3 分钟无更新自动消失（站台仍是 30 分钟才老化）。 */
     private static final long LINK_TTL_MS = 3 * 60 * 1000L;
     private static final int ICON_TARGET_PX = 36;
     /** 连线颜色（橙红，与参考图一致）——经中继转发的路径。 */
@@ -111,6 +111,9 @@ public final class AprsIsMapDisplay {
     public AprsIsMapDisplay(MapView mapView, Context context) {
         this.mapView = mapView;
         this.context = context;
+        // 一创建就启动老化扫描：不管之后是连 APRS-IS 服务器还是只连蓝牙
+        // 电台收 RF，连线和站台都要能按 TTL 老化消失。
+        startSweeper();
     }
 
     /** Record one parsed position (APRS-IS network source — never draws a path link). */
@@ -371,8 +374,7 @@ public final class AprsIsMapDisplay {
                 self.getLatitude(), self.getLongitude());
     }
 
-    /** Start the periodic stale sweeper. Idempotent: called from both the
-     *  APRS-IS start path and the Bluetooth-TNC start path, starts only once. */
+    /** Start the periodic stale sweeper. Idempotent: starts only once. */
     public void startSweeper() {
         if (mapView == null || sweeperStarted) {
             return;
@@ -472,6 +474,10 @@ public final class AprsIsMapDisplay {
         if (mapView == null) {
             return;
         }
+        // 路径显示开关关闭时，已经把在地图上的连线清掉（最多 20 秒内消失）。
+        if (!AprsIsPrefs.getPathLinkEnabled(context)) {
+            clearLinks();
+        }
         long cutoff = System.currentTimeMillis()
                 - AprsIsPrefs.getStaleMinutes(context) * 60000L;
         mapView.post(() -> {
@@ -491,7 +497,7 @@ public final class AprsIsMapDisplay {
                     Log.d(TAG, "stale removed: " + item.getTitle());
                 }
             }
-            // 路径连线：3 分钟无更新自动消失（用户指定）
+            // 路径连线：3 分钟无更新自动消失（站台仍按 30 分钟老化）
             long linkCutoff = System.currentTimeMillis() - LINK_TTL_MS;
             for (Map.Entry<String, LinkState> e
                     : new java.util.ArrayList<>(links.entrySet())) {
