@@ -1,9 +1,9 @@
 # APRS-IS Feed 1.2.3 发行包说明
 
 - 包名：`APRS-IS-Feed-1.2.3-Feed-5.6.0-source-clean.zip`
-- 大小：**502,914 字节**（117 个条目）
-- SHA-256：`9F5F1BD96ADC4218202BF1372C09F43C3D45BEDC44FE8332E764306972D378C7`
-- 打包时间：2026-11-06 14:44（本机）
+- 大小：**503,070 字节**（117 个条目）
+- SHA-256：`44A800294EA34DD2E6AFDE81739814AEEAD27290A3381E88FFDB93CC8F0340CC`
+- 打包时间：2026-11-06（本机，最终版；含跟随功能与最新 README）
 - 根文件夹：`APRS-IS-Feed/`（无空格，TPP 预检硬要求）
 - 版本：`ext.PLUGIN_VERSION = "1.2.3"`，`ATAK_VERSION = 5.6.0`
 
@@ -32,8 +32,8 @@
 `TTL_10MIN` / `NO_OLD_TTL_3MIN` / `MISSING_LOG_TEXT` / `MISSING_SKIP_LOG` / `BUILD_LINK_PARAM` /
 `UI_CHECKBOX_TEXT` / `VERSION_123` / `NO_MAIN_JAR` / `NO_TAKDEV_JAR` 全部 True。
 
-字节比对：包内 `AprsIsMapDisplay.java` 与工作区同文件 **MD5 一致**（`c1c95e1832c07d11c517754e08bc0ddc`，722 行），
-确认打进去的是含跟随功能的最新代码。
+字节比对：包内 `AprsIsMapDisplay.java` 与工作区同文件一致（含 `SELF_MOVE_THRESHOLD_M = 10.0`、
+`startSelfTracker`、`doRefreshSelfEndpoints`、`applySelfEndpoint`），确认打进去的是含跟随功能的最新代码。
 
 ## 包体存放
 
