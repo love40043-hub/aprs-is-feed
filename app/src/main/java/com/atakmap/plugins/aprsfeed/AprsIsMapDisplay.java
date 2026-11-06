@@ -1,21 +1,21 @@
 package com.atakmap.plugins.aprsfeed;
 
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.util.Log;
 
-import com.atakmap.android.icons.UserIcon;
+import com.atakmap.android.maps.BasicShape;
 import com.atakmap.android.maps.DefaultMapGroup;
+import com.atakmap.android.maps.Icon;
+import com.atakmap.android.maps.IconUtilities;
 import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapItem;
 import com.atakmap.android.maps.MapView;
 import com.atakmap.android.maps.Marker;
 import com.atakmap.android.maps.Polyline;
 import com.atakmap.android.maps.Shape;
-import com.atakmap.android.util.IconUtilities;
-import com.atakmap.coremap.maps.assets.Icon;
+import com.atakmap.android.maps.UserIcon;
+import com.atakmap.android.util.ProfileUtils;
 import com.atakmap.coremap.maps.coords.GeoPoint;
-import com.atakmap.plugins.aprsfeed.ax25.AprsSymbolMapper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,16 +24,16 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Renders APRS-IS stations on the ATAK map using standard APRS symbols.
+ * Draws every APRS station reported by the APRS-IS feeder as a blue marker on
+ * a dedicated map group, plus optional RF path links (source station →
+ * digipeaters that actually relayed the packet).
  *
- * <p>Each station call+SSID becomes one {@link Marker} under a dedicated map group
- * ({@code UV-Pro APRS-IS}). Markers are created/updated on the UI thread via
- * {@link MapView#post}. Stations that stop reporting are aged out after the
- * configured stale interval (see {@link AprsIsPrefs#getStaleMinutes}).</p>
+ * <p>Stations stay for {@code getStaleMinutes()} minutes after the last
+ * position update; RF path links stay for {@link #LINK_TTL_MS} (3 minutes).</p>
  */
-public final class AprsIsMapDisplay {
+public class AprsIsMapDisplay {
 
-    private static final String TAG = "APRSFeed.APRSIS.Map";
+    private static final String TAG = "AprsIsMapDisplay";
 
     public static final String MAP_GROUP_NAME = "UV-Pro APRS-IS";
     private static final String META_APRSIS = "uvpro_aprsis_station";
@@ -41,7 +41,11 @@ public final class AprsIsMapDisplay {
     /** 路径连线条目的 meta 标记（与站台 marker 区分，便于清空/老化）。 */
     private static final String META_APRSIS_LINK = "uvpro_aprsis_link";
     private static final String UID_PREFIX = "APRSIS-";
-    private static final long AGE_CHECK_INTERVAL_MS = 60000L;
+    /**
+     * 老化扫描周期：20 秒。连线 TTL 是 3 分钟，若用 60 秒扫描，线最坏会多留
+     * 一分钟；20 秒扫描让“3 分钟”实际落在 3:00~3:20。
+     */
+    private static final long AGE_CHECK_INTERVAL_MS = 20000L;
     /** 路径连线保留时长：3 分钟无更新自动消失。 */
     private static final long LINK_TTL_MS = 3 * 60 * 1000L;
     private static final int ICON_TARGET_PX = 36;
@@ -58,6 +62,11 @@ public final class AprsIsMapDisplay {
     /** 每源台站一条"当前路径"连线：key = 源呼号（大写）。 */
     private final Map<String, LinkState> links = new ConcurrentHashMap<>();
     private volatile MapGroup group;
+    /**
+     * 老化扫描是否已启动（幂等）。必须与 APRS-IS 是否连接无关：只连蓝牙电台
+     * 收 RF 时也要跑，否则连线和站台永远不会老化消失。
+     */
+    private volatile boolean sweeperStarted;
     private final Runnable ageSweeper = this::sweepStaleStations;
 
     private static final class StationState {
@@ -65,25 +74,26 @@ public final class AprsIsMapDisplay {
         final String displayCall;
         final double lat;
         final double lon;
-        volatile long lastSeenMs;
-        volatile String iconPath;
-        volatile String path;
-        volatile String comment;
+        final long lastSeenMs;
+        final String iconPath;
+        final String path;
+        final String comment;
 
         StationState(String uid, String displayCall, double lat, double lon,
-                     long lastSeenMs, String iconPath, String path, String comment) {
+                     long lastSeenMs, String iconPath, String path,
+                     String comment) {
             this.uid = uid;
             this.displayCall = displayCall;
             this.lat = lat;
             this.lon = lon;
             this.lastSeenMs = lastSeenMs;
             this.iconPath = iconPath;
-            this.path = path != null ? path : "";
-            this.comment = comment != null ? comment : "";
+            this.path = path;
+            this.comment = comment;
         }
     }
 
-    /** 一条"当前路径"连线的运行时状态（同一源台站只保留一条）。 */
+    /** One drawn path link per source station, keyed by its upper-case call. */
     private static final class LinkState {
         final String uid;
         final Polyline line;
@@ -361,11 +371,14 @@ public final class AprsIsMapDisplay {
                 self.getLatitude(), self.getLongitude());
     }
 
-    /** Start periodic stale sweeping. */
+    /** Start the periodic stale sweeper. Idempotent: called from both the
+     *  APRS-IS start path and the Bluetooth-TNC start path, starts only once. */
     public void startSweeper() {
-        if (mapView != null) {
-            mapView.postDelayed(ageSweeper, AGE_CHECK_INTERVAL_MS);
+        if (mapView == null || sweeperStarted) {
+            return;
         }
+        sweeperStarted = true;
+        mapView.postDelayed(ageSweeper, AGE_CHECK_INTERVAL_MS);
     }
 
     /**
@@ -414,8 +427,8 @@ public final class AprsIsMapDisplay {
                 if (!item.getMetaBoolean(META_APRSIS, false)) {
                     continue;
                 }
-                String path = item.getMetaString(META_APRS_PATH, "");
-                if (path.toUpperCase(java.util.Locale.US).contains(needle)) {
+                String p = item.getMetaString(META_APRS_PATH, "");
+                if (p != null && p.toUpperCase(java.util.Locale.US).contains(needle)) {
                     g.removeItem(item);
                     stations.remove(item.getUID());
                     Log.d(TAG, "path filter removed: " + item.getTitle());
@@ -428,6 +441,7 @@ public final class AprsIsMapDisplay {
         if (mapView != null) {
             mapView.removeCallbacks(ageSweeper);
         }
+        sweeperStarted = false;
         clearAll();
     }
 
