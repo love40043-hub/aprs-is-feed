@@ -10,11 +10,16 @@ import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapItem;
 import com.atakmap.android.maps.MapView;
 import com.atakmap.android.maps.Marker;
+import com.atakmap.android.maps.Polyline;
+import com.atakmap.android.maps.Shape;
 import com.atakmap.android.util.IconUtilities;
 import com.atakmap.coremap.maps.assets.Icon;
 import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.plugins.aprsfeed.ax25.AprsSymbolMapper;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -33,13 +38,25 @@ public final class AprsIsMapDisplay {
     public static final String MAP_GROUP_NAME = "UV-Pro APRS-IS";
     private static final String META_APRSIS = "uvpro_aprsis_station";
     private static final String META_APRS_PATH = "aprsPath";
+    /** 路径连线条目的 meta 标记（与站台 marker 区分，便于清空/老化）。 */
+    private static final String META_APRSIS_LINK = "uvpro_aprsis_link";
     private static final String UID_PREFIX = "APRSIS-";
     private static final long AGE_CHECK_INTERVAL_MS = 60000L;
+    /** 路径连线保留时长：3 分钟无更新自动消失。 */
+    private static final long LINK_TTL_MS = 3 * 60 * 1000L;
     private static final int ICON_TARGET_PX = 36;
+    /** 连线颜色（橙红，与参考图一致）——经中继转发的路径。 */
+    private static final int LINK_STROKE_COLOR = 0xFFFF5722;
+    /** 直连（0 跳，没经过任何中继）连线颜色：青蓝，与中继链区分。 */
+    private static final int LINK_DIRECT_COLOR = 0xFF00E5FF;
 
     private final MapView mapView;
     private final Context context;
     private final Map<String, StationState> stations = new ConcurrentHashMap<>();
+    /** 呼号（大写）→ 最近位置，供路径连线查找 digipeater 坐标。 */
+    private final Map<String, StationState> byCallUpper = new ConcurrentHashMap<>();
+    /** 每源台站一条"当前路径"连线：key = 源呼号（大写）。 */
+    private final Map<String, LinkState> links = new ConcurrentHashMap<>();
     private volatile MapGroup group;
     private final Runnable ageSweeper = this::sweepStaleStations;
 
@@ -66,26 +83,64 @@ public final class AprsIsMapDisplay {
         }
     }
 
+    /** 一条"当前路径"连线的运行时状态（同一源台站只保留一条）。 */
+    private static final class LinkState {
+        final String uid;
+        final Polyline line;
+        final String signature;
+        volatile long lastUpdateMs;
+
+        LinkState(String uid, Polyline line, String signature, long lastUpdateMs) {
+            this.uid = uid;
+            this.line = line;
+            this.signature = signature;
+            this.lastUpdateMs = lastUpdateMs;
+        }
+    }
+
     public AprsIsMapDisplay(MapView mapView, Context context) {
         this.mapView = mapView;
         this.context = context;
     }
 
-    /** Record one parsed position; safe to call from the reader thread. */
+    /** Record one parsed position (APRS-IS network source — never draws a path link). */
     public void onPosition(AprsIsClient.AprsParserPosition pos) {
+        onPosition(pos, false);
+    }
+
+    /**
+     * Record one parsed position; safe to call from the reader thread.
+     *
+     * @param fromRf {@code true} when the packet came from the radio TNC (RF).
+     *               Only RF positions draw a digipeater path link — network
+     *               (APRS-IS) data never does, because its "path" is only
+     *               {@code TCPIP/qAC/server} markers rather than RF relay hops.
+     */
+    public void onPosition(AprsIsClient.AprsParserPosition pos, boolean fromRf) {
         if (mapView == null || pos == null) {
             return;
         }
         final String uid = UID_PREFIX + pos.sourceCall;
         final String iconPath = AprsSymbolMapper.iconsetPath(pos.symbolTable, pos.symbolCode);
-        stations.put(uid, new StationState(uid, pos.sourceCall,
+        StationState state = new StationState(uid, pos.sourceCall,
                 pos.latitude, pos.longitude, System.currentTimeMillis(),
-                iconPath, pos.path, pos.comment));
+                iconPath, pos.path, pos.comment);
+        stations.put(uid, state);
+        byCallUpper.put(callKey(pos.sourceCall), state);
         final GeoPoint gp = new GeoPoint(pos.latitude, pos.longitude);
         final String comment = pos.comment != null ? pos.comment : "";
         final String path = pos.path != null ? pos.path : "";
-        mapView.post(() -> upsertMarker(uid, pos.sourceCall, gp, iconPath,
-                comment, path));
+        final boolean drawLink = fromRf && AprsIsPrefs.getPathLinkEnabled(context);
+        mapView.post(() -> {
+            upsertMarker(uid, pos.sourceCall, gp, iconPath, comment, path);
+            if (drawLink) {
+                updateLink(pos.sourceCall, gp, path);
+            }
+        });
+    }
+
+    private static String callKey(String call) {
+        return call != null ? call.trim().toUpperCase(Locale.US) : "";
     }
 
     private void upsertMarker(String uid, String displayCall, GeoPoint gp,
@@ -147,6 +202,165 @@ public final class AprsIsMapDisplay {
         }
     }
 
+    /**
+     * Update the "current path" line of one source station.
+     *
+     * <p>Rules: one line per source station; if the path changes within the TTL
+     * the old line is removed immediately and redrawn; a line with no update for
+     * {@link #LINK_TTL_MS} is swept away by {@link #sweepStaleStations()}.</p>
+     */
+    private void updateLink(String srcCall, GeoPoint src, String pathRaw) {
+        if (src == null || srcCall == null || srcCall.isEmpty()) {
+            return;
+        }
+        MapGroup g = ensureGroup();
+        if (g == null) {
+            return;
+        }
+        String key = callKey(srcCall);
+        List<GeoPoint> pts = buildLinkPoints(src, pathRaw);
+        boolean direct = false;
+        if (pts.size() < 2 && isDirectPath(pathRaw)) {
+            // 0 跳：没经过任何中继，就是本机电台直接收到的 → 连到本机位置
+            GeoPoint self = selfPoint();
+            if (self != null) {
+                pts.add(self);
+                direct = true;
+            }
+        }
+        LinkState old = links.get(key);
+        long now = System.currentTimeMillis();
+        if (pts.size() < 2) {
+            // 既没有可用的中继，又拿不到本机位置 → 不画，旧线也删掉
+            if (old != null) {
+                g.removeItem(old.line);
+                links.remove(key);
+            }
+            return;
+        }
+        String sig = direct
+                ? directSignature(src, pts.get(1))
+                : linkSignature(pts);
+        if (old != null && sig.equals(old.signature)) {
+            old.lastUpdateMs = now;   // 路径没变，只续期 3 分钟
+            return;
+        }
+        if (old != null) {
+            g.removeItem(old.line);   // 路径变了 → 旧线直接消失
+        }
+        Polyline line = new Polyline(UID_PREFIX + "LINK-" + key);
+        line.setPoints(pts.toArray(new GeoPoint[0]));
+        if (direct) {
+            line.setStyle(Shape.BASIC_LINE_STYLE_DOTTED);
+            line.setStrokeColor(LINK_DIRECT_COLOR);
+            line.setStrokeWeight(1.5);
+            line.setMetaString("linkMode", "direct");
+        } else {
+            line.setStyle(Shape.BASIC_LINE_STYLE_DASHED);
+            line.setStrokeColor(LINK_STROKE_COLOR);
+            line.setStrokeWeight(2.0);
+            line.setMetaString("linkMode", "relay");
+        }
+        line.setMetaBoolean(META_APRSIS_LINK, true);
+        line.setMetaString("linkSource", srcCall);
+        g.addItem(line);
+        links.put(key, new LinkState(line.getUID(), line, sig, now));
+    }
+
+    /** 取本机（ATAK self）当前位置；GPS 未定位时返回 null。 */
+    private GeoPoint selfPoint() {
+        try {
+            Marker self = mapView != null ? mapView.getSelfMarker() : null;
+            GeoPoint p = self != null ? self.getPoint() : null;
+            // (0,0) 是 ATAK 在未拿到 GPS 时的占位位置，用它画直连线会得到
+            // 一条横跨大洲的假线，直接丢弃。
+            if (p != null && p.isValid()
+                    && Math.abs(p.getLatitude()) > 0.01
+                    && Math.abs(p.getLongitude()) > 0.01) {
+                return p;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "self point unavailable: " + e.getMessage());
+        }
+        return null;
+    }
+
+    /**
+     * 是否 0 跳（直连）：路径段里除 AX.25 目的地址外，没有任何带 {@code *}
+     * 的中继 → 这个包是被本机电台直接收下来的，中间没有转发。
+     */
+    private static boolean isDirectPath(String pathRaw) {
+        if (pathRaw == null || pathRaw.isEmpty()) {
+            return true;
+        }
+        String[] hops = pathRaw.split(",");
+        for (int i = 1; i < hops.length; i++) {
+            if (hops[i].trim().endsWith("*")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Build the polyline points: source station + every digipeater in the path
+     * that actually relayed ({@code *}) and whose position we already know.
+     *
+     * <p>The TNC2 route segment is {@code DST,digi1*,digi2*}: its first element
+     * is the AX.25 destination, not a relay, so it is skipped. Unfilled
+     * {@code WIDE1-1}/{@code WIDE2-1} placeholders and {@code TCPIP}/{@code qA*}
+     * server markers are skipped as well — they carry no location.</p>
+     */
+    private List<GeoPoint> buildLinkPoints(GeoPoint src, String pathRaw) {
+        List<GeoPoint> pts = new ArrayList<>();
+        pts.add(src);
+        if (pathRaw == null || pathRaw.isEmpty()) {
+            return pts;
+        }
+        String[] hops = pathRaw.split(",");
+        for (int i = 1; i < hops.length; i++) {
+            String h = hops[i].trim();
+            if (h.isEmpty() || !h.endsWith("*")) {
+                continue;                       // only really-used digipeaters
+            }
+            String call = h.substring(0, h.length() - 1).trim();
+            if (call.isEmpty()) {
+                continue;
+            }
+            String up = call.toUpperCase(Locale.US);
+            if (up.equals("TCPIP") || up.startsWith("QA")
+                    || up.matches("WIDE\\d(-\\d)?")) {
+                continue;
+            }
+            StationState st = byCallUpper.get(up);
+            if (st == null) {
+                continue;                       // relay never beaconed a position
+            }
+            pts.add(new GeoPoint(st.lat, st.lon));
+        }
+        return pts;
+    }
+
+    /** Signature of a polyline (4-decimal lat/lon) — unchanged path keeps the line. */
+    private static String linkSignature(List<GeoPoint> pts) {
+        StringBuilder sb = new StringBuilder(pts.size() * 24);
+        for (GeoPoint p : pts) {
+            sb.append(String.format(Locale.US, "%.4f,%.4f;",
+                    p.getLatitude(), p.getLongitude()));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 直连线的签名：本机坐标只取 3 位小数（约 110 米），GPS 静止抖动不会
+     * 触发反复重建，车动超过这个量才重画。
+     */
+    private static String directSignature(GeoPoint src, GeoPoint self) {
+        return String.format(Locale.US, "D|%.4f,%.4f|%.3f,%.3f",
+                src.getLatitude(), src.getLongitude(),
+                self.getLatitude(), self.getLongitude());
+    }
+
     /** Start periodic stale sweeping. */
     public void startSweeper() {
         if (mapView != null) {
@@ -163,6 +377,8 @@ public final class AprsIsMapDisplay {
      */
     public void clearAll() {
         stations.clear();
+        byCallUpper.clear();
+        links.clear();
         if (mapView == null) {
             return;
         }
@@ -172,7 +388,8 @@ public final class AprsIsMapDisplay {
                 return;
             }
             for (MapItem item : new java.util.ArrayList<>(g.getItems())) {
-                if (item.getMetaBoolean(META_APRSIS, false)) {
+                if (item.getMetaBoolean(META_APRSIS, false)
+                        || item.getMetaBoolean(META_APRSIS_LINK, false)) {
                     g.removeItem(item);
                 }
             }
@@ -233,7 +450,18 @@ public final class AprsIsMapDisplay {
                 if (st != null && st.lastSeenMs < cutoff) {
                     g.removeItem(item);
                     stations.remove(item.getUID());
+                    byCallUpper.remove(callKey(st.displayCall));
                     Log.d(TAG, "stale removed: " + item.getTitle());
+                }
+            }
+            // 路径连线：3 分钟无更新自动消失（用户指定）
+            long linkCutoff = System.currentTimeMillis() - LINK_TTL_MS;
+            for (Map.Entry<String, LinkState> e
+                    : new java.util.ArrayList<>(links.entrySet())) {
+                LinkState ls = e.getValue();
+                if (ls.lastUpdateMs < linkCutoff) {
+                    g.removeItem(ls.line);
+                    links.remove(e.getKey());
                 }
             }
         });
