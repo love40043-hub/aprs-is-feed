@@ -46,12 +46,12 @@ public final class AprsIsMapDisplay {
      * 一分钟；20 秒扫描让“3 分钟”实际落在 3:00~3:20。
      */
     private static final long AGE_CHECK_INTERVAL_MS = 20000L;
-    /** 路径连线保留时长：3 分钟无更新自动消失（站台仍是 30 分钟才老化）。 */
+    /** 路径连线保留时长：3 分钟无更新自动消失。 */
     private static final long LINK_TTL_MS = 3 * 60 * 1000L;
     private static final int ICON_TARGET_PX = 36;
     /** 连线颜色（橙红，与参考图一致）——经中继转发的路径。 */
     private static final int LINK_STROKE_COLOR = 0xFFFF5722;
-    /** 直连（0 跳，没经过任何中继）连线颜色：青蓝，与中继链区分。 */
+    /** 直连（0 跳）和「末端中继→本机」两段连线颜色：青蓝。 */
     private static final int LINK_DIRECT_COLOR = 0xFF00E5FF;
 
     private final MapView mapView;
@@ -74,35 +74,39 @@ public final class AprsIsMapDisplay {
         final String displayCall;
         final double lat;
         final double lon;
-        final long lastSeenMs;
-        final String iconPath;
-        final String path;
-        final String comment;
+        volatile long lastSeenMs;
+        volatile String iconPath;
+        volatile String path;
+        volatile String comment;
 
         StationState(String uid, String displayCall, double lat, double lon,
-                     long lastSeenMs, String iconPath, String path,
-                     String comment) {
+                     long lastSeenMs, String iconPath, String path, String comment) {
             this.uid = uid;
             this.displayCall = displayCall;
             this.lat = lat;
             this.lon = lon;
             this.lastSeenMs = lastSeenMs;
             this.iconPath = iconPath;
-            this.path = path;
-            this.comment = comment;
+            this.path = path != null ? path : "";
+            this.comment = comment != null ? comment : "";
         }
     }
 
-    /** One drawn path link per source station, keyed by its upper-case call. */
+    /** 一条"当前路径"连线的运行时状态（同一源台站只保留一条）。 */
     private static final class LinkState {
         final String uid;
+        /** 源站 → 具名中继链（橙红虚线）。 */
         final Polyline line;
+        /** 末端中继 → 本机（蓝色点线），只有中继链路才有；直连时为 null。 */
+        final Polyline hopLine;
         final String signature;
         volatile long lastUpdateMs;
 
-        LinkState(String uid, Polyline line, String signature, long lastUpdateMs) {
+        LinkState(String uid, Polyline line, Polyline hopLine, String signature,
+                  long lastUpdateMs) {
             this.uid = uid;
             this.line = line;
+            this.hopLine = hopLine;
             this.signature = signature;
             this.lastUpdateMs = lastUpdateMs;
         }
@@ -216,11 +220,12 @@ public final class AprsIsMapDisplay {
     }
 
     /**
-     * Update the "current path" line of one source station.
+     * Update the "current path" line(s) of one source station.
      *
-     * <p>Rules: one line per source station; if the path changes within the TTL
-     * the old line is removed immediately and redrawn; a line with no update for
-     * {@link #LINK_TTL_MS} is swept away by {@link #sweepStaleStations()}.</p>
+     * <p>Rules: one source stays one path. 经中继时画两段：
+     * 源站→具名中继链（橙红虚线）+ 末端中继→本机（蓝色点线）；0 跳时只画
+     * 源站→本机（蓝色点线）。路径变化时旧线当场删除重画；无更新超过
+     * {@link #LINK_TTL_MS} 由 {@link #sweepStaleStations()} 清除。</p>
      */
     private void updateLink(String srcCall, GeoPoint src, String pathRaw) {
         if (src == null || srcCall == null || srcCall.isEmpty()) {
@@ -233,6 +238,7 @@ public final class AprsIsMapDisplay {
         String key = callKey(srcCall);
         List<GeoPoint> pts = buildLinkPoints(src, pathRaw);
         boolean direct = false;
+        GeoPoint hopEnd = null;
         if (pts.size() < 2 && isDirectPath(pathRaw)) {
             // 0 跳：没经过任何中继，就是本机电台直接收到的 → 连到本机位置
             GeoPoint self = selfPoint();
@@ -240,26 +246,29 @@ public final class AprsIsMapDisplay {
                 pts.add(self);
                 direct = true;
             }
+        } else if (pts.size() >= 2) {
+            // 经过具名中继：源站→中继这一段保持橙红；末端中继→本机另画一段蓝色
+            hopEnd = selfPoint();
         }
         LinkState old = links.get(key);
         long now = System.currentTimeMillis();
         if (pts.size() < 2) {
             // 既没有可用的中继，又拿不到本机位置 → 不画，旧线也删掉
             if (old != null) {
-                g.removeItem(old.line);
+                removeLink(g, old);
                 links.remove(key);
             }
             return;
         }
         String sig = direct
                 ? directSignature(src, pts.get(1))
-                : linkSignature(pts);
+                : linkSignature(pts) + hopSignature(hopEnd);
         if (old != null && sig.equals(old.signature)) {
             old.lastUpdateMs = now;   // 路径没变，只续期 3 分钟
             return;
         }
         if (old != null) {
-            g.removeItem(old.line);   // 路径变了 → 旧线直接消失
+            removeLink(g, old);   // 路径变了 → 旧线直接消失
         }
         Polyline line = new Polyline(UID_PREFIX + "LINK-" + key);
         line.setPoints(pts.toArray(new GeoPoint[0]));
@@ -277,7 +286,36 @@ public final class AprsIsMapDisplay {
         line.setMetaBoolean(META_APRSIS_LINK, true);
         line.setMetaString("linkSource", srcCall);
         g.addItem(line);
-        links.put(key, new LinkState(line.getUID(), line, sig, now));
+
+        // 第二段：链上最后一个中继 → 本机（蓝色点线）。用户要求「中继到终端的线」
+        // 也显示出来，颜色与 0 跳直连一致，源站→中继那段保持橙红不变。
+        Polyline hopLine = null;
+        if (!direct && hopEnd != null && pts.size() >= 2) {
+            GeoPoint lastHop = pts.get(pts.size() - 1);
+            hopLine = new Polyline(UID_PREFIX + "LINKHOP-" + key);
+            hopLine.setPoints(new GeoPoint[]{lastHop, hopEnd});
+            hopLine.setStyle(Shape.BASIC_LINE_STYLE_DOTTED);
+            hopLine.setStrokeColor(LINK_DIRECT_COLOR);
+            hopLine.setStrokeWeight(1.5);
+            hopLine.setMetaString("linkMode", "last");
+            hopLine.setMetaBoolean(META_APRSIS_LINK, true);
+            hopLine.setMetaString("linkSource", srcCall);
+            g.addItem(hopLine);
+        }
+        links.put(key, new LinkState(line.getUID(), line, hopLine, sig, now));
+    }
+
+    /** 删掉一条源站名下的全部线（中继链 + 末端跳）。 */
+    private static void removeLink(MapGroup g, LinkState ls) {
+        if (g == null || ls == null) {
+            return;
+        }
+        if (ls.line != null) {
+            g.removeItem(ls.line);
+        }
+        if (ls.hopLine != null) {
+            g.removeItem(ls.hopLine);
+        }
     }
 
     /** 取本机（ATAK self）当前位置；GPS 未定位时返回 null。 */
@@ -374,6 +412,13 @@ public final class AprsIsMapDisplay {
                 self.getLatitude(), self.getLongitude());
     }
 
+    /** 末端跳（中继→本机）的签名；本机点位只取 3 位小数，抗 GPS 抖动。 */
+    private static String hopSignature(GeoPoint hopEnd) {
+        return hopEnd == null ? ""
+                : String.format(Locale.US, "|H%.3f,%.3f",
+                hopEnd.getLatitude(), hopEnd.getLongitude());
+    }
+
     /** Start the periodic stale sweeper. Idempotent: starts only once. */
     public void startSweeper() {
         if (mapView == null || sweeperStarted) {
@@ -387,8 +432,14 @@ public final class AprsIsMapDisplay {
     public void clearLinks() {
         List<Polyline> toRemove = new ArrayList<>();
         for (LinkState ls : links.values()) {
-            if (ls != null && ls.line != null) {
+            if (ls == null) {
+                continue;
+            }
+            if (ls.line != null) {
                 toRemove.add(ls.line);
+            }
+            if (ls.hopLine != null) {
+                toRemove.add(ls.hopLine);
             }
         }
         links.clear();
@@ -503,7 +554,7 @@ public final class AprsIsMapDisplay {
                     : new java.util.ArrayList<>(links.entrySet())) {
                 LinkState ls = e.getValue();
                 if (ls.lastUpdateMs < linkCutoff) {
-                    g.removeItem(ls.line);
+                    removeLink(g, ls);
                     links.remove(e.getKey());
                 }
             }
