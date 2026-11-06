@@ -80,7 +80,7 @@ public final class AprsIsManager {
                 return;
             }
             if (display != null) {
-                display.onPosition(pos);
+                display.onPosition(pos, true);   // 电台(RF)来源 → 可画路径连线
             }
             // RF 信标同步 TAKserver：把电台收到的信标注入 ATAK SA 网络（随已连接的
             // TakServer 自动上行）。仅 RF 来源注入，IS 台站不注入（防刷屏）。
@@ -652,6 +652,21 @@ public final class AprsIsManager {
     }
 
     // ---------------------------------------------------------------------
+    // RF 路径连线（只画电台收到的包，网络数据不画）
+    // ---------------------------------------------------------------------
+
+    /** 开关 RF 路径连线；关闭后已画的线在 3 分钟内自然过期。 */
+    public void setPathLinkEnabled(boolean on) {
+        AprsIsPrefs.setPathLinkEnabled(context, on);
+        appendLog(on ? ">>> RF 路径连线: ON" : ">>> RF 路径连线: OFF");
+        Log.i(TAG, "pathLink=" + on);
+    }
+
+    public boolean isPathLinkEnabled() {
+        return AprsIsPrefs.getPathLinkEnabled(context);
+    }
+
+    // ---------------------------------------------------------------------
     // Master receive switch: client connects but consumes NO server data
     // ---------------------------------------------------------------------
 
@@ -786,7 +801,7 @@ public final class AprsIsManager {
      *
      * <p>转发集合 = 服务器端“显示呼号 ∪ 范围”过滤后推送来的台站（客户端收到的
      * IS 数据即该集合，无需二次过滤）。与语音网关共用发射机：开启时自动关闭
-     * 语音网关（防呆）；运行时语音 PTT 期间自动跳过。
+     * 语音网关（防呆）；运行时语音 PTT 期间自动跳过。</p>
      */
     public void setRfDownlink(boolean on) {
         rfDownlink = on;
