@@ -83,6 +83,8 @@ public final class AprsIsMapDisplay {
     private volatile GeoPoint lastSelfPoint;
     /** 刷新节流时间戳：MAP_MOVED 高频触发时最多 1 秒刷新一次。 */
     private volatile long lastSelfRefreshMs;
+    /** 台站位置变化触发的连线重算节流（300 ms，避免一包多线时重复计算）。 */
+    private volatile long lastHopRefreshMs;
     private final Runnable selfTracker = this::refreshSelfEndpoints;
     /** MAP_MOVED 监听器（dispose 时注销）。 */
     private MapEventDispatcher.MapEventDispatchListener mapMovedListener;
@@ -118,15 +120,20 @@ public final class AprsIsMapDisplay {
         /** 末端中继 → 本机（蓝色点线），只有中继链路才有；直连时为 null。 */
         final Polyline hopLine;
         final String signature;
+        /** 源站呼号与该包的 TNC2 路径，中继位置变化时据此重算这条线。 */
+        final String srcCall;
+        final String path;
         volatile long lastUpdateMs;
 
         LinkState(String uid, Polyline line, Polyline hopLine, String signature,
-                  long lastUpdateMs) {
+                  long lastUpdateMs, String srcCall, String path) {
             this.uid = uid;
             this.line = line;
             this.hopLine = hopLine;
             this.signature = signature;
             this.lastUpdateMs = lastUpdateMs;
+            this.srcCall = srcCall;
+            this.path = path != null ? path : "";
         }
     }
 
@@ -160,19 +167,28 @@ public final class AprsIsMapDisplay {
         }
         final String uid = UID_PREFIX + pos.sourceCall;
         final String iconPath = AprsSymbolMapper.iconsetPath(pos.symbolTable, pos.symbolCode);
+        final String callUpper = callKey(pos.sourceCall);
+        final StationState prev = byCallUpper.get(callUpper);
         StationState state = new StationState(uid, pos.sourceCall,
                 pos.latitude, pos.longitude, System.currentTimeMillis(),
                 iconPath, pos.path, pos.comment);
         stations.put(uid, state);
-        byCallUpper.put(callKey(pos.sourceCall), state);
+        byCallUpper.put(callUpper, state);
         final GeoPoint gp = new GeoPoint(pos.latitude, pos.longitude);
         final String comment = pos.comment != null ? pos.comment : "";
         final String path = pos.path != null ? pos.path : "";
         final boolean drawLink = fromRf && AprsIsPrefs.getPathLinkEnabled(context);
+        // 这个大台站挪了位置（车台开起来每分钟一个新信标）→ 用到它的链路要重算
+        final boolean moved = prev != null
+                && (Math.abs(prev.lat - pos.latitude) > 1e-5
+                    || Math.abs(prev.lon - pos.longitude) > 1e-5);
         mapView.post(() -> {
             upsertMarker(uid, pos.sourceCall, gp, iconPath, comment, path);
             if (drawLink) {
                 updateLink(pos.sourceCall, gp, path);
+            }
+            if (moved) {
+                refreshLinksUsing(callUpper);
             }
         });
     }
@@ -248,6 +264,16 @@ public final class AprsIsMapDisplay {
      * {@link #LINK_TTL_MS} is swept away by {@link #sweepStaleStations()}.</p>
      */
     private void updateLink(String srcCall, GeoPoint src, String pathRaw) {
+        updateLink(srcCall, src, pathRaw, true);
+    }
+
+    /**
+     * @param renewTtl 只有源站自己发来新包时才重置 10 分钟计时。中继位置变化
+     *                 引起的重算必须传 {@code false}，否则源站早就停了、线却
+     *                 因为中继还在发信标而永不消失。
+     */
+    private void updateLink(String srcCall, GeoPoint src, String pathRaw,
+                            boolean renewTtl) {
         if (src == null || srcCall == null || srcCall.isEmpty()) {
             return;
         }
@@ -292,12 +318,16 @@ public final class AprsIsMapDisplay {
                 ? directSignature(src, pts.get(1))
                 : linkSignature(pts) + hopSignature(hopEnd);
         if (old != null && sig.equals(old.signature)) {
-            old.lastUpdateMs = now;   // 路径没变，只续期 10 分钟
+            if (renewTtl) {
+                old.lastUpdateMs = now;   // 源站又发了包，续期 10 分钟
+            }
             return;
         }
         if (old != null) {
             removeLink(g, old);   // 路径变了 → 旧线直接消失
         }
+        // 中继位置变化触发的重画不刷新老化计时（沿用原线的起始时间）
+        long ttl = (old != null && !renewTtl) ? old.lastUpdateMs : now;
         Polyline line = new Polyline(UID_PREFIX + "LINK-" + key);
         line.setPoints(pts.toArray(new GeoPoint[0]));
         if (direct) {
@@ -317,6 +347,7 @@ public final class AprsIsMapDisplay {
 
         // 第二段：链上最后一个中继 → 本机（蓝色点线）。用户要求「中继到终端的线」
         // 也显示出来，颜色与 0 跳直连一致，源站→中继那段保持橙红不变。
+        // 车停高处当临时中继、手台随身走远时，就是靠这一段看出「电台→我」的距离。
         Polyline hopLine = null;
         if (!direct && hopEnd != null && pts.size() >= 2) {
             GeoPoint lastHop = pts.get(pts.size() - 1);
@@ -330,7 +361,43 @@ public final class AprsIsMapDisplay {
             hopLine.setMetaString("linkSource", srcCall);
             g.addItem(hopLine);
         }
-        links.put(key, new LinkState(line.getUID(), line, hopLine, sig, now));
+        links.put(key, new LinkState(line.getUID(), line, hopLine, sig, ttl,
+                srcCall, pathRaw != null ? pathRaw : ""));
+    }
+
+    /**
+     * 某个台站的位置更新了 → 把所有用到它的连线按最新坐标重画一遍。
+     *
+     * <p>这条是「红线跟着走」的核心：以前只有源站自己再发包才会重算，车台
+     * （末端中继）自己发了新信标，引用它的那条线永远停在旧位置。现在不管是
+     * 线的起点（源站）还是终点（末端中继），只要坐标变了就立刻重画。</p>
+     *
+     * <p>重画不续期 10 分钟老化计时——线是否过期只由源站自己的 RF 包决定。</p>
+     */
+    private void refreshLinksUsing(String callUpper) {
+        if (callUpper == null || links.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastHopRefreshMs < 300L) {
+            return;
+        }
+        lastHopRefreshMs = now;
+        // updateLink 会增删 links，复制一份再遍历
+        for (LinkState ls : new ArrayList<>(links.values())) {
+            if (ls == null || ls.srcCall == null || ls.path == null
+                    || ls.path.isEmpty()) {
+                continue;
+            }
+            if (!ls.path.toUpperCase(Locale.US).contains(callUpper)) {
+                continue;                 // 这条线没用到这个台站
+            }
+            StationState src = byCallUpper.get(callKey(ls.srcCall));
+            if (src == null) {
+                continue;
+            }
+            updateLink(ls.srcCall, new GeoPoint(src.lat, src.lon), ls.path, false);
+        }
     }
 
     /** 删掉一条源站名下的全部线（中继链 + 末端跳）。 */
