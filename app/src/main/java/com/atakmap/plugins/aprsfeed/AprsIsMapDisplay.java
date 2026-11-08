@@ -63,8 +63,10 @@ public final class AprsIsMapDisplay {
     /** 直连（0 跳，没经过任何中继）连线颜色：青蓝，与中继链区分。 */
     private static final int LINK_DIRECT_COLOR = 0xFF00E5FF;
     /**
-     * 本机电台（登录呼号）自己上报信标时的连线颜色：黄色。蓝牙电台就在终端旁边，
-     * 这条线本来就只有几米，用别的颜色把「我自己」和「别的 RF 台站」区分开。
+     * 本机电台（自己那台蓝牙电台）上报信标时的连线颜色：黄色。判据是「呼号+SSID
+     * 完全相等」——优先比电台 BSS 设置里读回的自有呼号（见 {@link #isSelfRadioCall}）。
+     * 蓝牙电台就在终端旁边，这条线本来只有几米，用别的颜色把「我自己」和「别的
+     * RF 台站」区分开。
      */
     private static final int LINK_SELF_COLOR = 0xFFFFEB3B;
 
@@ -208,19 +210,36 @@ public final class AprsIsMapDisplay {
     }
 
     /**
-     * 该呼号是不是「本机电台自己」——按登录呼号的基呼号比对（忽略 SSID，
-     * 所以 BG6KYT-9 与 BG6KYT-7 都算自己）。未配置登录呼号（N0CALL）时不匹配
-     * 任何台站，避免把一条无关的线染成黄色。
+     * 该呼号是不是「本机电台自己」——必须是「呼号 + SSID」完全相等，不做基呼号模糊匹配。
+     *
+     * <p>判据优先级：
+     * <ol>
+     *   <li><b>电台 BSS 设置读回的自有呼号</b>（{@code RadioChannelReader} 连接后用
+     *       READ_BSS_SETTINGS 读出 {@code aprsCallsign}+{@code aprsSsid}，如
+     *       {@code BG6KYT-1}）。这是电台自己发射信标时用的身份，判据最硬——它跟插件里
+     *       登录的呼号可以不同，也不受「同基号别的 SSID 在别处活动」干扰。</li>
+     *   <li>读不到（老固件不支持该命令 / 未连蓝牙电台）时，回落插件里登录的呼号，
+     *       同样是<b>整串精确相等</b>比对（连 SSID 一起比）。</li>
+     * </ol>
+     *
+     * <p>所以 {@code BG6KYT} 与 {@code BG6KYT-1} 是两个不同台站：登录呼号写
+     * {@code BG6KYT}、电台报 {@code BG6KYT-1} 时，只有第一条判据（从电台读回的
+     * {@code BG6KYT-1}）会命中，才会变黄。
      */
     private boolean isSelfRadioCall(String call) {
         if (call == null || call.trim().isEmpty()) {
             return false;
         }
-        String mine = AprsIsPrefs.normalizeBase(AprsIsPrefs.getLoginCall(context));
-        if (mine.isEmpty() || "N0CALL".equals(mine)) {
+        String src = call.trim().toUpperCase(Locale.US);
+        String radioCall = AprsIsPrefs.getRadioSelfCall();
+        if (radioCall != null && !radioCall.isEmpty()) {
+            return radioCall.equals(src);
+        }
+        String login = AprsIsPrefs.getLoginCall(context);
+        if (login.isEmpty() || "N0CALL".equals(login)) {
             return false;
         }
-        return mine.equals(AprsIsPrefs.normalizeBase(call));
+        return login.equals(src);
     }
 
     private void upsertMarker(String uid, String displayCall, GeoPoint gp,
@@ -331,7 +350,7 @@ public final class AprsIsMapDisplay {
             // 经过具名中继：源站→中继这一段保持橙红；末端中继→本机另画一段蓝色
             hopEnd = selfPoint();
         }
-        // 这条线的两端哪一头是「本机电台自己」（登录呼号）→ 用黄色区分
+        // 这条线的两端哪一头是「本机电台自己」（呼号+SSID 完全相同）→ 用黄色区分
         final boolean selfRadio = isSelfRadioCall(srcCall);
         final boolean hopIsSelf = isSelfRadioCall(lastHopCall[0]);
         LinkState old = links.get(key);
@@ -423,6 +442,30 @@ public final class AprsIsMapDisplay {
             }
             if (!ls.path.toUpperCase(Locale.US).contains(callUpper)) {
                 continue;                 // 这条线没用到这个台站
+            }
+            StationState src = byCallUpper.get(callKey(ls.srcCall));
+            if (src == null) {
+                continue;
+            }
+            updateLink(ls.srcCall, new GeoPoint(src.lat, src.lon), ls.path, false);
+        }
+    }
+
+    /**
+     * 重判全部已画连线的颜色/样式（不重算节点坐标，也不续期老化计时）。
+     *
+     * <p>用在「本机电台自己」判据发生变化时：连上电台后首次读回 BSS 里的自有呼号，
+     * 或电台侧改了呼号。此时已经画好的线要立刻按新判据重新染色，而不是等源站下
+     * 一个包才变黄。调用方负责切到主线程（会增删地图 item）。
+     */
+    public void refreshAllLinks() {
+        MapGroup g = group;
+        if (g == null || links.isEmpty()) {
+            return;
+        }
+        for (LinkState ls : new ArrayList<>(links.values())) {
+            if (ls == null || ls.srcCall == null || ls.path == null) {
+                continue;
             }
             StationState src = byCallUpper.get(callKey(ls.srcCall));
             if (src == null) {

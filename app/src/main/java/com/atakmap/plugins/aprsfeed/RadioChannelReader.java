@@ -5,6 +5,7 @@ import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -35,6 +36,8 @@ public final class RadioChannelReader {
     private static final int CMD_READ_RF_CH = 13;
     private static final int CMD_READ_SETTINGS = 10;
     private static final int CMD_GET_HT_STATUS = 20;
+    /** 读取 BSS 设置（含电台自己用于发射信标的 APRS 呼号），组 2 命令 33。 */
+    private static final int CMD_READ_BSS_SETTINGS = 33;
 
     private static final int EVENT_HT_STATUS_CHANGED = 1;
     private static final int EVENT_HT_CH_CHANGED = 5;
@@ -42,6 +45,23 @@ public final class RadioChannelReader {
     private static final int EVENT_RADIO_STATUS_CHANGED = 8;
     private static final int EVENT_USER_ACTION = 9;
     private static final int EVENT_SYSTEM_EVENT = 10;
+    /** 电台侧 BSS（信标）设置被改动 → 重读自有呼号。 */
+    private static final int EVENT_BSS_SETTINGS_CHANGED = 11;
+
+    /**
+     * BSS 设置载荷偏移（相对 {@link CommandReply#payload}）。
+     *
+     * <p>注意：本类的 payload 已经剥掉了状态字节，所以 HTCommander / BSS 协议
+     * 文档里按「整帧」标注的偏移要统一 -5：
+     * <ul>
+     *   <li>整帧 7（此处 2）的高 4 位 = APRS SSID；</li>
+     *   <li>整帧 45（此处 40）起 6 字节 UTF-8 = 电台自己的 APRS 呼号（不含 SSID）。</li>
+     * </ul>
+     * 呼号字段只有 6 字节，所以基呼号最多 6 个字符（如 BG6KYT），SSID 单独存在。
+     */
+    private static final int BSS_OFF_SSID = 2;
+    private static final int BSS_OFF_CALLSIGN = 40;
+    private static final int BSS_CALLSIGN_LEN = 6;
 
     private static final int STATUS_SUCCESS = 0;
     /** 每组信道数（0 基数组索引）。 */
@@ -65,6 +85,14 @@ public final class RadioChannelReader {
     /** 信道信息回调（display 为可直接展示的中文文本，如 "信道：中继\n频率：438.50000 MHz"）。 */
     public interface Listener {
         void onChannelInfo(String display);
+    }
+
+    /**
+     * 电台自有 APRS 呼号回调：连接后从 BSS 设置帧读回（含 SSID，如 {@code BG6KYT-1}），
+     * 电台侧改动（BSS 设置变更通知）后重读时也会触发。
+     */
+    public interface CallsignListener {
+        void onSelfRadioCall(String call);
     }
 
     /** 一次读取到的信道信息。 */
@@ -96,17 +124,24 @@ public final class RadioChannelReader {
     private volatile String lastDisplay = "";
     /** 电台事件通知到达时置位，轮询线程据此立即刷新（无需等下一个 3s 周期）。 */
     private volatile boolean dirty;
+    /** 需要（重）读一次电台自有 APRS 呼号：启动时置位，BSS 设置变更通知时再置位。 */
+    private volatile boolean bssDirty = true;
+    /** 最近一次读回的电台自有 APRS 呼号（含 SSID）；未知为空串。 */
+    private volatile String lastSelfCall = "";
+    /** 电台自有呼号回调（可为 null）。 */
+    private volatile CallsignListener callsignListener;
 
     public RadioChannelReader(ByteSender sender, Listener listener) {
         this.sender = sender;
         this.listener = listener;
     }
 
-    /** 启动轮询线程（幂等）。 */
+    /** 启动轮询线程（幂等）。每次启动都重读一次电台自有呼号。 */
     public synchronized void start() {
         if (running) {
             return;
         }
+        bssDirty = true;
         running = true;
         pollThread = new Thread(this::pollLoop, "APRSFeed-ChReader");
         pollThread.setDaemon(true);
@@ -124,9 +159,32 @@ public final class RadioChannelReader {
         dirty = true;
     }
 
-    /** 停止轮询并释放挂起的请求。 */
+    /** 注册电台自有呼号回调（可为 null）；注册时若已读到过，立即回放一次。 */
+    public void setCallsignListener(CallsignListener listener) {
+        this.callsignListener = listener;
+        String cur = lastSelfCall;
+        if (listener != null && !cur.isEmpty()) {
+            listener.onSelfRadioCall(cur);
+        }
+    }
+
+    /** 最近一次从电台读回的自有 APRS 呼号（含 SSID）；未知返回空串。 */
+    public String getSelfRadioCall() {
+        return lastSelfCall;
+    }
+
+    /** 停止轮询并释放挂起的请求。同时清空「电台自有呼号」，避免拔机后旧值继续判色。 */
     public synchronized void stop() {
         running = false;
+        String prevCall = lastSelfCall;
+        lastSelfCall = "";
+        AprsIsPrefs.setRadioSelfCall("");
+        if (!prevCall.isEmpty()) {
+            CallsignListener l = callsignListener;
+            if (l != null) {
+                l.onSelfRadioCall("");       // 让已画的线按回落判据重判
+            }
+        }
         Thread t = pollThread;
         if (t != null) {
             t.interrupt();
@@ -210,6 +268,9 @@ public final class RadioChannelReader {
                     && pm.bodyBytes.length > 0) {
                 int eventType = pm.bodyBytes[0] & 0xFF;
                 Log.d(TAG, "radio event: type=" + eventType);
+                if (eventType == EVENT_BSS_SETTINGS_CHANGED) {
+                    bssDirty = true;         // 电台侧改了信标/呼号 → 重读自有呼号
+                }
                 if (eventType == EVENT_HT_STATUS_CHANGED || eventType == EVENT_HT_CH_CHANGED
                         || eventType == EVENT_HT_SETTINGS_CHANGED) {
                     dirty = true;
@@ -279,6 +340,12 @@ public final class RadioChannelReader {
             } catch (Exception e) {
                 Log.w(TAG, "refresh failed: " + e.getMessage());
             }
+            // 电台自有呼号：连接后读一次，之后只在 BSS 设置变更时重读
+            // （不必每 3 秒轮询，这条命令跟信道显示无关）。
+            if (bssDirty) {
+                bssDirty = false;
+                readBssCallsign();
+            }
             // 电台事件/外部 poke 到达：跳过休眠立即再刷一轮。
             if (dirty) {
                 dirty = false;
@@ -315,6 +382,58 @@ public final class RadioChannelReader {
         if (reply == null || reply.status == 0xFF) {
             Log.d(TAG, "register event " + eventType + " not acked");
         }
+    }
+
+    /**
+     * 读取电台 BSS 设置里的「电台自己发射信标用的 APRS 呼号」（READ_BSS_SETTINGS，
+     * 组 2 命令 33），解析出 {@code aprsCallsign} + {@code aprsSsid} 拼成完整台站呼号。
+     *
+     * <p>这是「这条信标是不是本机电台自己发的」最硬的判据：它读的是电台内部配置，
+     * 不依赖插件里登录的呼号，也不依赖基呼号模糊匹配。
+     *
+     * <p>固件不支持该命令 / 载荷过短 / 呼号字段为空时保持未知（保持空串），
+     * 不影响信道读取，调用方回落登录呼号精确比对。
+     */
+    private void readBssCallsign() {
+        try {
+            CommandReply bss = sendCommandSync(
+                    BASIC_GROUP, CMD_READ_BSS_SETTINGS, new byte[0]);
+            if (bss == null || bss.status != STATUS_SUCCESS
+                    || bss.payload == null
+                    || bss.payload.length < BSS_OFF_CALLSIGN + BSS_CALLSIGN_LEN) {
+                Log.d(TAG, "read bss settings: unsupported or short payload");
+                return;
+            }
+            int ssid = (bss.payload[BSS_OFF_SSID] & 0xF0) >> 4;
+            String call = decodeUtf8Trimmed(
+                    bss.payload, BSS_OFF_CALLSIGN, BSS_CALLSIGN_LEN);
+            if (call.isEmpty()) {
+                Log.d(TAG, "read bss settings: empty callsign field");
+                return;
+            }
+            String full = (ssid > 0) ? (call + "-" + ssid) : call;
+            if (full.equals(lastSelfCall)) {
+                return;                       // 没变，不重复回调
+            }
+            lastSelfCall = full;
+            AprsIsPrefs.setRadioSelfCall(full);
+            Log.i(TAG, "radio own APRS callsign: " + full);
+            CallsignListener l = callsignListener;
+            if (l != null) {
+                l.onSelfRadioCall(full);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 取定长字节区按 UTF-8 解码、去掉 0 填充与首尾空白，并转大写；越界返回空串。 */
+    private static String decodeUtf8Trimmed(byte[] src, int off, int len) {
+        if (src == null || off < 0 || len <= 0 || off + len > src.length) {
+            return "";
+        }
+        String s = new String(src, off, len, Charset.forName("UTF-8"));
+        return s.replace("\u0000", "").trim().toUpperCase(Locale.US);
     }
 
     /**

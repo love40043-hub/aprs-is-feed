@@ -486,6 +486,25 @@ public final class AprsIsPrefs {
     }
 
     /**
+     * 电台自己配置的 APRS 呼号（含 SSID），由 {@code RadioChannelReader} 用
+     * READ_BSS_SETTINGS 从电台 BSS 设置帧读回。
+     *
+     * <p>只放内存、不落盘：这是「当前连着的那台电台」的运行时状态，不是用户偏好；
+     * 电台断开或换机后旧值不应再参与判色。空串表示未知。
+     */
+    private static volatile String radioSelfCall = "";
+
+    /** 记录电台自有 APRS 呼号（含 SSID，如 {@code BG6KYT-1}）；空串表示未知。 */
+    public static void setRadioSelfCall(String call) {
+        radioSelfCall = call != null ? call.trim().toUpperCase(Locale.US) : "";
+    }
+
+    /** 电台自有 APRS 呼号（含 SSID）；未知返回空串。 */
+    public static String getRadioSelfCall() {
+        return radioSelfCall;
+    }
+
+    /**
      * Build the APRS-IS server-side filter for the configured calls and range.
      *
      * <p>Callsigns become {@code b/CALL*} beacon filters (trailing {@code *} matches

@@ -600,6 +600,7 @@ public final class AprsIsManager {
             channelReader = r;
             tnc.setChannelReader(r);
         }
+        r.setCallsignListener(this::onSelfRadioCall);
         r.start();
         appendLog(">>> 信道读取启动（威诺私有协议）");
     }
@@ -616,6 +617,25 @@ public final class AprsIsManager {
     /** 信道读取回调（RadioChannelReader 轮询线程 → marshal 到 UI 线程）。 */
     private void onChannelInfo(String display) {
         publishChannel(display);
+    }
+
+    /**
+     * 电台自有 APRS 呼号读回回调（轮询线程 → UI 线程）。
+     *
+     * <p>判色判据变了（从「登录呼号」升级为「电台 BSS 里配置的呼号+SSID」），
+     * 已经画好的线要立刻按新判据重判颜色，所以顺手触发一次全量重判。
+     */
+    private void onSelfRadioCall(String call) {
+        if (call == null || call.isEmpty()) {
+            appendLog(">>> 电台自有 APRS 呼号：未知（断开时已清空，回落登录呼号判色）");
+        } else {
+            appendLog(">>> 电台自有 APRS 呼号：" + call
+                    + "（信标源呼号完全相同时判为本机电台上报）");
+        }
+        AprsIsMapDisplay d = display;
+        if (d != null) {
+            ui.post(d::refreshAllLinks);
+        }
     }
 
     private void publishChannel(String display) {
