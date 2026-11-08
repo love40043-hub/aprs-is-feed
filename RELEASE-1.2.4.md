@@ -93,8 +93,12 @@
 
 ## 包体存放
 
-本机尚未生成 1.2.4 的 TPP 源码包；待云编译（GitHub Actions `build.yml`，`workflow_dispatch` 手动触发）
-确认构建通过后，再用 `D:\Doubao\tmp\pack_tpp_source.py` 打包并跑 `check_tpp_zip.py` 独立校验。
+1.2.4 TPP 源码包已生成：`APRS-IS-Feed-1.2.4-Feed-5.6.0-source-clean.zip`
+（**519,118 B / 117 条目**，SHA-256 `1EA008BA1279A63BA8142432B0CCBA9944F355EA8C5102C1FFE372E0FD653E07`），
+放在仓库根目录，并用 `D:\Doubao\tmp\pack_tpp_source.py` + `check_tpp_zip.py` 双向校验通过
+（前者逐条断言新功能字符串在包内，后者重新解压再查一遍，44 项全 True）。
+包内根文件夹固定 `APRS-IS-Feed`（无空格），已剔除 `main.jar` / `android_keystore` /
+`gradle/takdev/`（含 jar）/ `RELEASE-1.2.3.md` / `RELEASE-1.2.4.md`，`gradlew` 权限 0755。
 
 1.2.3 包体已归档在本仓库根目录（`APRS-IS-Feed-1.2.3-Feed-5.6.0-source-clean.zip`，503,070 B，
 SHA-256 `44A80029…40CC`，git blob `2fa29534…`）。1.2.4 包体打好后按同样方式归档到根目录；
