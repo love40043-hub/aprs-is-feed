@@ -76,6 +76,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private Button btToggleButton;
     private TextView btStatusView;
     private TextView channelView;
+    /** 信道/频率右侧那一格：从电台读回的自有 APRS 呼号（含 SSID），用来核对判色判据。 */
+    private TextView radioCallView;
     private Button pttButton;
     /** The main panel's single scroll area (the whole panel scrolls together,
      * LOG included — the LOG window must follow the screen when scrolling). */
@@ -138,6 +140,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         // 否则 setChannelListener 的立即回放会因 channelView==null 被吞掉，
         // 面板重开时显示停留在"信道：--"或旧值不刷新。
         manager.setChannelListener(s -> onChannelStatus(s));
+        // 电台自有呼号：同样要在 radioCallView 建好之后订阅（内部有立即回放）。
+        manager.setRadioCallListener(s -> onRadioCallStatus(s));
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
@@ -548,13 +552,30 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         // (The round bottom-left map PTT is a separate map widget; both drive
         // the same VoiceGateway.)
         // 当前收听信道（名称 + 频率）显示区 — 位于 PTT 上方（用户要求）。
+        // 右侧空位放「电台呼号」：从电台 BSS 设置读回的自有呼号（含 SSID），
+        // 用来现场核对「读到的到底是不是这台电台自己的呼号」。
+        LinearLayout channelRow = new LinearLayout(pluginContext);
+        channelRow.setOrientation(LinearLayout.HORIZONTAL);
+
         channelView = new TextView(pluginContext);
         channelView.setTextColor(0xFFFFAB40);
         channelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         channelView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         channelView.setPadding(0, dp(8), 0, dp(2));
         channelView.setText("信道：--");
-        body.addView(channelView, matchWrap());
+        channelRow.addView(channelView, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        radioCallView = new TextView(pluginContext);
+        radioCallView.setTextColor(0xFFFFEB3B);   // 与「本机电台」黄线同色
+        radioCallView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        radioCallView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        radioCallView.setPadding(dp(8), dp(8), 0, dp(2));
+        radioCallView.setText("电台呼号：--");
+        channelRow.addView(radioCallView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        body.addView(channelRow, matchWrap());
 
         TextView pttLabel = buildLabel("PTT 远程发射（按住发射，松开停止）");
         body.addView(pttLabel, matchWrap());
@@ -958,6 +979,22 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
     }
 
+    /**
+     * StatusListener for the radio's own APRS callsign read back from the BSS
+     * settings frame ({@code aprsCallsign-SSID}, e.g. {@code BG6KYT-1}).
+     * 空串 = 读不到（老固件不支持命令 33 / 未连电台）。
+     */
+    public void onRadioCallStatus(String call) {
+        if (radioCallView == null) {
+            return;
+        }
+        if (call == null || call.trim().isEmpty()) {
+            radioCallView.setText("电台呼号：未知");
+        } else {
+            radioCallView.setText("电台呼号：" + call.trim());
+        }
+    }
+
     /** StatusListener for the Bluetooth TNC block. */
     public void onTncStatus(String status) {
         if (btStatusView != null && status != null) {
@@ -1226,6 +1263,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         btToggleButton = null;
         btStatusView = null;
         channelView = null;
+        radioCallView = null;
         logBuffer.clear();
     }
 }

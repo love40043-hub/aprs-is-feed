@@ -26,6 +26,10 @@
    `bssSettingsChanged` 通知重读）时，已经画好的线立刻按新判据重判颜色，不等源站下一个包；
    LOG 里输出一行「>>> 电台自有 APRS 呼号：BG6KYT-1（信标源呼号完全相同时判为本机电台上报）」；
    电台断开时清空该值（LOG 记「未知」）并回落登录呼号判色，避免拔机后旧呼号继续染黄。
+8. **面板现场核对用显示**：PTT 上方「信道 / 频率」那一行右侧空位新增黄字「电台呼号：BG6KYT-1」，
+   直接显示从电台 BSS 读回的**呼号 + SSID**；读不到时显示「电台呼号：未知」。
+   用来确认判色判据读到的到底是不是这台电台自己的完整呼号（`AprsIsManager.setRadioCallListener`
+   → `AprsIsDropDownReceiver.onRadioCallStatus`）。
 
 ## 行为示意
 

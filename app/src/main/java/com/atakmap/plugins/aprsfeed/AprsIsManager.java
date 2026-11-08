@@ -540,6 +540,7 @@ public final class AprsIsManager {
     private volatile StatusListener panelStatusListener;
     private volatile StatusListener panelTncStatusListener;
     private volatile StatusListener panelChannelListener;
+    private volatile StatusListener panelRadioCallListener;
     private volatile RadioChannelReader channelReader;
     private volatile boolean hideApfm;
     private volatile boolean uplinkEnabled;
@@ -593,6 +594,15 @@ public final class AprsIsManager {
         }
     }
 
+    /** 面板订阅「从电台读回的自有呼号」（信道/频率右侧显示，用于核对呼号+SSID）。 */
+    public void setRadioCallListener(StatusListener listener) {
+        this.panelRadioCallListener = listener;
+        if (listener != null) {
+            RadioChannelReader r = channelReader;
+            listener.onStatus(r != null ? r.getSelfRadioCall() : "");
+        }
+    }
+
     private void startChannelReader() {
         RadioChannelReader r = channelReader;
         if (r == null) {
@@ -636,6 +646,17 @@ public final class AprsIsManager {
         if (d != null) {
             ui.post(d::refreshAllLinks);
         }
+        publishRadioCall(call);
+    }
+
+    /** 把读回的电台自有呼号推给面板（右侧那格显示，用来核对呼号+SSID）。 */
+    private void publishRadioCall(String call) {
+        ui.post(() -> {
+            StatusListener l = panelRadioCallListener;
+            if (l != null) {
+                l.onStatus(call != null ? call : "");
+            }
+        });
     }
 
     private void publishChannel(String display) {

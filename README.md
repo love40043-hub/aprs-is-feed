@@ -226,4 +226,5 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
   `setStrokeColor` 均改，颜色/末端台站状态已纳入连线 signature（状态变化会触发重绘）；
   读回呼号（含电台侧改 BSS 后重读）时 `refreshAllLinks()` 立刻把已画的线按新判据重判染色；
   电台断开（`stop()`）清空该值并回调一次，线回落登录呼号判色；
+  PTT 上方「信道/频率」行右侧新增黄字「电台呼号：BG6KYT-1」（读不到显示「未知」），用于现场核对呼号+SSID；
   规则自检 10 用例全过；另在 `onPosition` 的 post 里给连线逻辑加 try/catch，画线异常不再影响 Marker 上图
