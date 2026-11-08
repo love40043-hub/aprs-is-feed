@@ -86,6 +86,17 @@ public final class RadioChannelReader {
     private static final long BSS_FIRST_DELAY_MS = 2500;
     /** 把手机坐标喂给电台的间隔（电台侧 SmartBeaconing 仍会自行节流）。 */
     private static final long POSITION_PUSH_INTERVAL_MS = 15000L;
+    /** 连续失败后的退避间隔：不再每 15 秒去等一次超时，改为 60 秒一次。 */
+    private static final long POSITION_BACKOFF_INTERVAL_MS = 60000L;
+    /** 查询「电台自身是否已定位」（GET_POSITION）的间隔。 */
+    private static final long POSITION_FIX_CHECK_INTERVAL_MS = 60000L;
+    /** 手机坐标位移小于该值（米）就不重复写电台。 */
+    private static final double POSITION_MOVE_THRESHOLD_M = 3.0;
+    /**
+     * 判定「GET_POSITION 回的是电台自己定位、而不是回显我们写入的坐标」的最小差异（米）。
+     * 回包位置与上次写入位置几乎重合时不算自身定位。
+     */
+    private static final double POSITION_FIX_ECHO_TOLERANCE_M = 20.0;
 
     /** 蓝牙写通道抽象：由 TncBluetoothClient 提供。 */
     public interface ByteSender {
@@ -174,6 +185,19 @@ public final class RadioChannelReader {
     private boolean positionNotifyRegistered;
     /** 只在第一次成功喂坐标时打一行面板 LOG，避免每 15 秒刷屏。 */
     private boolean positionPushLogged;
+    /** 电台自身已定位（GET_POSITION 读到有效经纬度）→ 不再喂坐标。 */
+    private boolean radioHasFix;
+    /** 上次查询电台自身定位状态的时刻（每 60 秒查一次，不必每次喂前都查）。 */
+    private long lastFixCheckMs;
+    /** 上一次写进电台的手机坐标，用于「没动就不写」。 */
+    private double lastPushLat;
+    private double lastPushLon;
+    private boolean hasLastPush;
+    /** 连续失败次数（≥2 次则退避到 60 秒一次）。 */
+    private int positionFailStreak;
+    /** 退避/跳过状态的说明只打一次。 */
+    private boolean positionBackoffLogged;
+    private boolean positionSkipLogged;
 
     public RadioChannelReader(ByteSender sender, Listener listener) {
         this.sender = sender;
@@ -188,6 +212,14 @@ public final class RadioChannelReader {
         bssDirty = true;
         bssAttempts = 0;
         bssFirstReadAtMs = System.currentTimeMillis() + BSS_FIRST_DELAY_MS;
+        // 重连后电台可能已经换了定位状态，喂坐标的三条策略状态一并复位。
+        radioHasFix = false;
+        lastFixCheckMs = 0L;
+        hasLastPush = false;
+        positionFailStreak = 0;
+        positionBackoffLogged = false;
+        positionSkipLogged = false;
+        positionNotifyRegistered = false;
         running = true;
         pollThread = new Thread(this::pollLoop, "APRSFeed-ChReader");
         pollThread.setDaemon(true);
@@ -452,7 +484,9 @@ public final class RadioChannelReader {
             if (positionPushEnabled) {
                 ensurePositionNotification();
                 long now = System.currentTimeMillis();
-                if (now - lastPositionPushMs >= POSITION_PUSH_INTERVAL_MS) {
+                long interval = positionFailStreak >= 2
+                        ? POSITION_BACKOFF_INTERVAL_MS : POSITION_PUSH_INTERVAL_MS;
+                if (now - lastPositionPushMs >= interval) {
                     lastPositionPushMs = now;
                     pushPhonePosition();
                 }
@@ -500,6 +534,14 @@ public final class RadioChannelReader {
         positionProvider = provider;
         positionPushEnabled = enabled;
         lastPositionPushMs = 0L;
+        // 开关切换时把三条省电策略的运行时状态全部复位，避免上一轮残留。
+        radioHasFix = false;
+        lastFixCheckMs = 0L;
+        hasLastPush = false;
+        positionFailStreak = 0;
+        positionBackoffLogged = false;
+        positionSkipLogged = false;
+        positionPushLogged = false;
         if (enabled) {
             positionNotifyRegistered = false;
         }
@@ -528,13 +570,46 @@ public final class RadioChannelReader {
         }
     }
 
-    /** 把手机坐标写进电台（SET_POSITION，组 2 命令 32）。 */
+    /**
+     * 把手机坐标写进电台（SET_POSITION，组 2 命令 32）。
+     *
+     * <p>三条省电/省流策略：</p>
+     * <ol>
+     *   <li>电台自身已定位（GET_POSITION 读到有效经纬度）→ 直接跳过，不再写；</li>
+     *   <li>手机坐标相对上次写入位移 &lt; 3 米 → 跳过（静止时几乎零写入）；</li>
+     *   <li>连续 2 次失败 → 退避到 60 秒一次，避免每 15 秒白等 5 秒超时拖慢轮询。</li>
+     * </ol>
+     */
     private void pushPhonePosition() {
+        // ① 电台自己已经有定位：不用喂，等它自己发信标即可。
+        if (radioHasFix) {
+            if (!positionSkipLogged) {
+                positionSkipLogged = true;
+                diag(">>> 电台已有自身定位，停止喂手机坐标（电台自己发的位置信标更准）");
+            }
+            return;
+        }
+        // 每 60 秒查一次电台定位状态（GET_POSITION）。不支持该命令的固件按「未定位」处理。
+        long now = System.currentTimeMillis();
+        if (now - lastFixCheckMs >= POSITION_FIX_CHECK_INTERVAL_MS) {
+            lastFixCheckMs = now;
+            if (queryRadioHasFix()) {
+                radioHasFix = true;
+                return;
+            }
+        }
+
         PositionProvider p = positionProvider;
         double[] fix = p != null ? p.getPhonePosition() : null;
         if (fix == null || fix.length < 2) {
             return;
         }
+        // ② 没动就不写：坐标差 3 米以内视为静止。
+        if (hasLastPush && distanceMeters(lastPushLat, lastPushLon, fix[0], fix[1])
+                < POSITION_MOVE_THRESHOLD_M) {
+            return;
+        }
+
         byte[] body = buildPositionBody(
                 fix[0], fix[1],
                 fix.length > 2 ? fix[2] : 0.0,
@@ -542,21 +617,90 @@ public final class RadioChannelReader {
                 fix.length > 4 ? fix[4] : 0.0);
         try {
             CommandReply reply = sendCommandSync(BASIC_GROUP, CMD_SET_POSITION, body);
-            if (reply == null) {
-                Log.d(TAG, "set position: no reply");
-            } else if (reply.status != STATUS_SUCCESS) {
-                Log.d(TAG, "set position: status=0x" + Integer.toHexString(reply.status));
-            } else {
-                if (!positionPushLogged) {
-                    positionPushLogged = true;
-                    diag(">>> 已把手机坐标喂给电台：" + String.format(Locale.US, "%.5f, %.5f", fix[0], fix[1])
-                            + "（每 15 秒一次，电台自己定位成功后会以自身 GPS 为准）");
+            boolean ok = reply != null && reply.status == STATUS_SUCCESS;
+            if (!ok) {
+                // ③ 连续失败退避：第 2 次起改 60 秒一次。
+                positionFailStreak++;
+                Log.d(TAG, "set position failed (" + positionFailStreak + "): "
+                        + (reply == null ? "no reply" : "status=0x"
+                        + Integer.toHexString(reply.status)));
+                if (positionFailStreak >= 2 && !positionBackoffLogged) {
+                    positionBackoffLogged = true;
+                    diag(">>> 喂坐标连续 " + positionFailStreak
+                            + " 次失败，改为 60 秒重试一次（不影响信道刷新与收报文）");
                 }
-                Log.i(TAG, "phone position sent to radio");
+                return;
             }
+            positionFailStreak = 0;
+            positionBackoffLogged = false;
+            lastPushLat = fix[0];
+            lastPushLon = fix[1];
+            hasLastPush = true;
+            if (!positionPushLogged) {
+                positionPushLogged = true;
+                diag(">>> 已把手机坐标喂给电台：" + String.format(Locale.US, "%.5f, %.5f", fix[0], fix[1])
+                        + "（电台自己定位成功后会自动停止喂）");
+            }
+            Log.i(TAG, "phone position sent to radio");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /**
+     * 查询电台自身是否已定位（GET_POSITION，组 2 命令 76）。
+     *
+     * <p>回包 payload 与 {@link #buildPositionBody} 同构：{@code lat(3) lon(3) ...}，
+     * 单位同样是「度 × 60 × 500」的 24 位定点数。读到有效经纬度即认为电台已定位；
+     * 命令不被支持 / 回包过短 / 坐标全 0 一律按「未定位」处理（继续喂，不影响功能）。</p>
+     */
+    private boolean queryRadioHasFix() {
+        try {
+            CommandReply reply = sendCommandSync(BASIC_GROUP, CMD_GET_POSITION, new byte[0]);
+            if (reply == null || reply.status != STATUS_SUCCESS
+                    || reply.payload == null || reply.payload.length < 6) {
+                return false;
+            }
+            byte[] p = reply.payload;
+            double lat = decodeRaw24(((p[0] & 0xFF) << 16) | ((p[1] & 0xFF) << 8) | (p[2] & 0xFF));
+            double lon = decodeRaw24(((p[3] & 0xFF) << 16) | ((p[4] & 0xFF) << 8) | (p[5] & 0xFF));
+            if (Math.abs(lat) < 0.01 || Math.abs(lon) < 0.01) {
+                return false;
+            }
+            // 关键防呆：电台可能只是回显「我们刚写进去的坐标」，那不叫它自己定位。
+            // 若回包位置与我们上次写入的位置几乎重合（< 20 米），按「未定位」处理，
+            // 否则一旦误判就会永久停止喂坐标，功能会悄悄失效。
+            if (hasLastPush && distanceMeters(lat, lon, lastPushLat, lastPushLon)
+                    < POSITION_FIX_ECHO_TOLERANCE_M) {
+                Log.d(TAG, "radio position echoes our feed — not treated as own fix");
+                return false;
+            }
+            Log.i(TAG, "radio has own fix: " + String.format(Locale.US, "%.5f, %.5f", lat, lon));
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** 24 位定点 → 度：先做符号扩展，再除 (60 × 500)。 */
+    private static double decodeRaw24(int raw24) {
+        int v = raw24 & 0xFFFFFF;
+        if ((v & 0x800000) != 0) {
+            v -= 0x1000000;
+        }
+        return v / (60.0 * 500.0);
+    }
+
+    /** 两点间近似距离（米）。几公里量级足够，用于「没动就不写」的 3 米门槛。 */
+    private static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+        // 注意：这里用「每度米数」换算，不要再把度数转成弧度（转了会低估约 57 倍）。
+        double dLatDeg = lat2 - lat1;
+        double dLonDeg = lon2 - lon1;
+        double midLatDeg = (lat1 + lat2) / 2.0;
+        double y = dLatDeg * 111320.0;
+        double x = dLonDeg * Math.cos(Math.toRadians(midLatDeg)) * 111320.0;
+        return Math.sqrt(x * x + y * y);
     }
 
     /**
