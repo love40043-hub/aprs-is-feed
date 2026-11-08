@@ -76,6 +76,8 @@ public final class RadioChannelReader {
     private static final long RETRY_DELAY_MS = 800L;
     /** 命令响应超时：多网关同时开启、蓝牙通道拥塞时响应会变慢，放宽等待。 */
     private static final int COMMAND_TIMEOUT_MS = 5000;
+    /** 连接建立后延后多久发第一条 READ_BSS_SETTINGS（实测刚连上时固件常丢第一帧）。 */
+    private static final long BSS_FIRST_DELAY_MS = 2500;
 
     /** 蓝牙写通道抽象：由 TncBluetoothClient 提供。 */
     public interface ByteSender {
@@ -142,6 +144,8 @@ public final class RadioChannelReader {
     private volatile DiagListener diagListener;
     /** BSS 呼号连续失败次数，用于有限次重试（连接抖动/首次握手期常会超时一次）。 */
     private int bssAttempts;
+    /** 首次读呼号的起始时刻：连接刚建立时固件常丢掉第一帧，延后一点点再发。 */
+    private volatile long bssFirstReadAtMs;
     /** 已经诊断过的「未识别回包」命令号，防止 LOG 刷屏。 */
     private final java.util.Set<Integer> unknownReplySeen = new java.util.HashSet<>();
 
@@ -157,6 +161,7 @@ public final class RadioChannelReader {
         }
         bssDirty = true;
         bssAttempts = 0;
+        bssFirstReadAtMs = System.currentTimeMillis() + BSS_FIRST_DELAY_MS;
         running = true;
         pollThread = new Thread(this::pollLoop, "APRSFeed-ChReader");
         pollThread.setDaemon(true);
@@ -400,7 +405,7 @@ public final class RadioChannelReader {
             }
             // 电台自有呼号：连接后读一次，之后只在 BSS 设置变更时重读
             // （不必每 3 秒轮询，这条命令跟信道显示无关）。
-            if (bssDirty) {
+            if (bssDirty && System.currentTimeMillis() >= bssFirstReadAtMs) {
                 bssDirty = false;
                 boolean got = readBssCallsign();
                 if (!got) {
