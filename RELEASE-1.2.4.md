@@ -27,9 +27,12 @@
    LOG 里输出一行「>>> 电台自有 APRS 呼号：BG6KYT-1（信标源呼号完全相同时判为本机电台上报）」；
    电台断开时清空该值（LOG 记「未知」）并回落登录呼号判色，避免拔机后旧呼号继续染黄。
 8. **面板现场核对用显示**：PTT 上方「信道 / 频率」那一行右侧空位新增黄字「电台呼号：BG6KYT-1」，
-   直接显示从电台 BSS 读回的**呼号 + SSID**；读不到时显示「电台呼号：未知」。
-   用来确认判色判据读到的到底是不是这台电台自己的完整呼号（`AprsIsManager.setRadioCallListener`
-   → `AprsIsDropDownReceiver.onRadioCallStatus`）。
+   直接显示从电台 BSS 读回的**呼号 + SSID**；读不到时显示「电台呼号：未知」
+   （`AprsIsManager.setRadioCallListener` → `AprsIsDropDownReceiver.onRadioCallStatus`）。
+9. **读呼号失败可诊断（现场排查用）**：命令 33 失败时不再只在 logcat 留痕，面板 LOG 直接写
+   「命令 33 无回包（超时 5 秒）」/「回包 status=0x..」/「载荷 N 字节，原始=HEX」，
+   组 2 里出现未识别命令号的回包也会打一行 HEX；首次失败自动重试 2 次（重连/电台改 BSS 后再次重试），
+   连续 3 次失败才放弃，避免永久停在「未知」。
 
 ## 行为示意
 

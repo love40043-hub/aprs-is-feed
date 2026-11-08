@@ -95,6 +95,14 @@ public final class RadioChannelReader {
         void onSelfRadioCall(String call);
     }
 
+    /**
+     * 诊断回调：把「读呼号失败/回包异常/未识别命令」这类只在 logcat 能看到的信息
+     * 也推到面板 LOG，方便现场核对手上这台电台到底支持什么。
+     */
+    public interface DiagListener {
+        void onDiag(String line);
+    }
+
     /** 一次读取到的信道信息。 */
     public static final class ChannelInfo {
         public final int channelId;
@@ -130,6 +138,12 @@ public final class RadioChannelReader {
     private volatile String lastSelfCall = "";
     /** 电台自有呼号回调（可为 null）。 */
     private volatile CallsignListener callsignListener;
+    /** 诊断输出回调（可为 null）。 */
+    private volatile DiagListener diagListener;
+    /** BSS 呼号连续失败次数，用于有限次重试（连接抖动/首次握手期常会超时一次）。 */
+    private int bssAttempts;
+    /** 已经诊断过的「未识别回包」命令号，防止 LOG 刷屏。 */
+    private final java.util.Set<Integer> unknownReplySeen = new java.util.HashSet<>();
 
     public RadioChannelReader(ByteSender sender, Listener listener) {
         this.sender = sender;
@@ -142,6 +156,7 @@ public final class RadioChannelReader {
             return;
         }
         bssDirty = true;
+        bssAttempts = 0;
         running = true;
         pollThread = new Thread(this::pollLoop, "APRSFeed-ChReader");
         pollThread.setDaemon(true);
@@ -171,6 +186,35 @@ public final class RadioChannelReader {
     /** 最近一次从电台读回的自有 APRS 呼号（含 SSID）；未知返回空串。 */
     public String getSelfRadioCall() {
         return lastSelfCall;
+    }
+
+    /** 注册诊断回调（可为 null）：读呼号失败等只在 logcat 可见的信息会推到面板 LOG。 */
+    public void setDiagListener(DiagListener listener) {
+        this.diagListener = listener;
+    }
+
+    private void diag(String line) {
+        DiagListener l = diagListener;
+        if (l != null) {
+            l.onDiag(line);
+        }
+        Log.i(TAG, line);
+    }
+
+    /** 把字节区转成便于肉眼核对的十六进制串（最多 max 字节）。 */
+    private static String hex(byte[] src, int max) {
+        if (src == null || src.length == 0) {
+            return "<空>";
+        }
+        int n = Math.min(src.length, max);
+        StringBuilder sb = new StringBuilder(n * 2);
+        for (int i = 0; i < n; i++) {
+            sb.append(String.format(Locale.US, "%02X", src[i] & 0xFF));
+        }
+        if (src.length > n) {
+            sb.append("…(+").append(src.length - n).append("B)");
+        }
+        return sb.toString();
     }
 
     /** 停止轮询并释放挂起的请求。同时清空「电台自有呼号」，避免拔机后旧值继续判色。 */
@@ -290,6 +334,13 @@ public final class RadioChannelReader {
             reply.status = -1;
             reply.payload = new byte[0];
         }
+        // 诊断：组 2 里出现我们不认识的命令回包时，把命令号和前几十字节打到面板 LOG
+        // （固件可能用别的命令号回 BSS 读请求，或回包结构不同，光看超时看不出来）。
+        if (pm.commandGroup == BASIC_GROUP && !isKnownReplyCommand(pm.command)
+                && unknownReplySeen.add(pm.command)) {
+            diag(">>> 未识别电台回包：组2 命令 " + pm.command + "，载荷 "
+                    + pm.bodyBytes.length + " 字节 " + hex(pm.bodyBytes, 32));
+        }
         synchronized (pendingLock) {
             if (pending != null && pending.group == reply.commandGroup
                     && pending.command == reply.command) {
@@ -297,6 +348,13 @@ public final class RadioChannelReader {
                 pending.latch.countDown();
             }
         }
+    }
+
+    /** 本类已经实现的命令（用于筛出「固件回了我们没实现的命令」做诊断）。 */
+    private static boolean isKnownReplyCommand(int cmd) {
+        return cmd == CMD_GET_DEV_INFO || cmd == CMD_REGISTER_NOTIFICATION
+                || cmd == CMD_READ_SETTINGS || cmd == CMD_READ_RF_CH
+                || cmd == CMD_GET_HT_STATUS || cmd == CMD_READ_BSS_SETTINGS;
     }
 
     /** 同步发送命令并等待回复（2s 超时）。在轮询线程调用。 */
@@ -344,7 +402,19 @@ public final class RadioChannelReader {
             // （不必每 3 秒轮询，这条命令跟信道显示无关）。
             if (bssDirty) {
                 bssDirty = false;
-                readBssCallsign();
+                boolean got = readBssCallsign();
+                if (!got) {
+                    // 刚连上时首次握手常被固件丢掉：给 2 次重试（间隔一个轮询周期）。
+                    if (bssAttempts < 2) {
+                        bssAttempts++;
+                        bssDirty = true;
+                    } else {
+                        diag(">>> 读电台呼号放弃：命令 33 连续 " + (bssAttempts + 1)
+                                + " 次失败，判色回落登录呼号（重连或电台改 BSS 设置后会重试）");
+                    }
+                } else {
+                    bssAttempts = 0;
+                }
             }
             // 电台事件/外部 poke 到达：跳过休眠立即再刷一轮。
             if (dirty) {
@@ -394,26 +464,36 @@ public final class RadioChannelReader {
      * <p>固件不支持该命令 / 载荷过短 / 呼号字段为空时保持未知（保持空串），
      * 不影响信道读取，调用方回落登录呼号精确比对。
      */
-    private void readBssCallsign() {
+    private boolean readBssCallsign() {
         try {
             CommandReply bss = sendCommandSync(
                     BASIC_GROUP, CMD_READ_BSS_SETTINGS, new byte[0]);
-            if (bss == null || bss.status != STATUS_SUCCESS
-                    || bss.payload == null
-                    || bss.payload.length < BSS_OFF_CALLSIGN + BSS_CALLSIGN_LEN) {
-                Log.d(TAG, "read bss settings: unsupported or short payload");
-                return;
+            if (bss == null) {
+                // 5 秒没有任何回包：固件多半不实现命令 33（或该帧被固件丢弃）。
+                diag(">>> 读电台呼号失败：命令 33 无回包（超时 5 秒）");
+                return false;
+            }
+            if (bss.status != STATUS_SUCCESS) {
+                diag(">>> 读电台呼号失败：命令 33 回包 status=0x"
+                        + String.format(Locale.US, "%02X", bss.status & 0xFF));
+                return false;
+            }
+            int need = BSS_OFF_CALLSIGN + BSS_CALLSIGN_LEN;
+            if (bss.payload == null || bss.payload.length < need) {
+                diag(">>> 读电台呼号失败：载荷 " + (bss.payload == null ? 0 : bss.payload.length)
+                        + " 字节，至少需要 " + need + "；原始=" + hex(bss.payload, 48));
+                return false;
             }
             int ssid = (bss.payload[BSS_OFF_SSID] & 0xF0) >> 4;
             String call = decodeUtf8Trimmed(
                     bss.payload, BSS_OFF_CALLSIGN, BSS_CALLSIGN_LEN);
             if (call.isEmpty()) {
-                Log.d(TAG, "read bss settings: empty callsign field");
-                return;
+                diag(">>> 读电台呼号失败：呼号字段为空；原始=" + hex(bss.payload, 48));
+                return false;
             }
             String full = (ssid > 0) ? (call + "-" + ssid) : call;
             if (full.equals(lastSelfCall)) {
-                return;                       // 没变，不重复回调
+                return true;                  // 没变，不重复回调
             }
             lastSelfCall = full;
             AprsIsPrefs.setRadioSelfCall(full);
@@ -422,8 +502,11 @@ public final class RadioChannelReader {
             if (l != null) {
                 l.onSelfRadioCall(full);
             }
+            bssAttempts = 0;
+            return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 

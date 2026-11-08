@@ -611,6 +611,7 @@ public final class AprsIsManager {
             tnc.setChannelReader(r);
         }
         r.setCallsignListener(this::onSelfRadioCall);
+        r.setDiagListener(this::appendLog);   // 读呼号失败/回包异常直接进面板 LOG
         r.start();
         appendLog(">>> 信道读取启动（威诺私有协议）");
     }
