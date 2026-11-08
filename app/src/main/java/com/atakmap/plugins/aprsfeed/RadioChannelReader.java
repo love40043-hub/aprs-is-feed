@@ -38,6 +38,10 @@ public final class RadioChannelReader {
     private static final int CMD_GET_HT_STATUS = 20;
     /** 读取 BSS 设置（含电台自己用于发射信标的 APRS 呼号），组 2 命令 33。 */
     private static final int CMD_READ_BSS_SETTINGS = 33;
+    /** 写电台位置（SET_POSITION）：18 字节，lat/lon 为 3 字节大端，量化 ×60×500。 */
+    private static final int CMD_SET_POSITION = 32;
+    /** 读电台自己的位置（GET_POSITION），暂未使用，留作核对。 */
+    private static final int CMD_GET_POSITION = 76;
 
     private static final int EVENT_HT_STATUS_CHANGED = 1;
     private static final int EVENT_HT_CH_CHANGED = 5;
@@ -47,6 +51,8 @@ public final class RadioChannelReader {
     private static final int EVENT_SYSTEM_EVENT = 10;
     /** 电台侧 BSS（信标）设置被改动 → 重读自有呼号。 */
     private static final int EVENT_BSS_SETTINGS_CHANGED = 11;
+    /** 位置变化通知：注册后电台才会真正发射带坐标的 APRS 信标。 */
+    private static final int EVENT_POSITION_CHANGE = 13;
 
     /**
      * BSS 设置载荷偏移（相对 {@link CommandReply#payload}）。
@@ -78,6 +84,8 @@ public final class RadioChannelReader {
     private static final int COMMAND_TIMEOUT_MS = 5000;
     /** 连接建立后延后多久发第一条 READ_BSS_SETTINGS（实测刚连上时固件常丢第一帧）。 */
     private static final long BSS_FIRST_DELAY_MS = 2500;
+    /** 把手机坐标喂给电台的间隔（电台侧 SmartBeaconing 仍会自行节流）。 */
+    private static final long POSITION_PUSH_INTERVAL_MS = 15000L;
 
     /** 蓝牙写通道抽象：由 TncBluetoothClient 提供。 */
     public interface ByteSender {
@@ -103,6 +111,14 @@ public final class RadioChannelReader {
      */
     public interface DiagListener {
         void onDiag(String line);
+    }
+
+    /**
+     * 手机位置来源：返回 {@code {lat, lon, 海拔米, 速度节, 航向度}}，
+     * 未定位返回 {@code null}（也可能只给前两项，其余按 0 处理）。
+     */
+    public interface PositionProvider {
+        double[] getPhonePosition();
     }
 
     /** 一次读取到的信道信息。 */
@@ -148,6 +164,16 @@ public final class RadioChannelReader {
     private volatile long bssFirstReadAtMs;
     /** 已经诊断过的「未识别回包」命令号，防止 LOG 刷屏。 */
     private final java.util.Set<Integer> unknownReplySeen = new java.util.HashSet<>();
+    /** 是否把手机 GPS 坐标喂给电台。 */
+    private volatile boolean positionPushEnabled;
+    /** 手机位置来源（可为 null）。 */
+    private volatile PositionProvider positionProvider;
+    /** 上次喂坐标的时刻。 */
+    private long lastPositionPushMs;
+    /** 位置变化通知是否已注册（电台复位/重连后需重注册）。 */
+    private boolean positionNotifyRegistered;
+    /** 只在第一次成功喂坐标时打一行面板 LOG，避免每 15 秒刷屏。 */
+    private boolean positionPushLogged;
 
     public RadioChannelReader(ByteSender sender, Listener listener) {
         this.sender = sender;
@@ -421,6 +447,16 @@ public final class RadioChannelReader {
                     bssAttempts = 0;
                 }
             }
+            // 把手机（ATAK 自身）的坐标喂给电台：电台自己没定位时，它的信标
+            // 也会带经纬度，从而能上图、能画线。
+            if (positionPushEnabled) {
+                ensurePositionNotification();
+                long now = System.currentTimeMillis();
+                if (now - lastPositionPushMs >= POSITION_PUSH_INTERVAL_MS) {
+                    lastPositionPushMs = now;
+                    pushPhonePosition();
+                }
+            }
             // 电台事件/外部 poke 到达：跳过休眠立即再刷一轮。
             if (dirty) {
                 dirty = false;
@@ -457,6 +493,106 @@ public final class RadioChannelReader {
         if (reply == null || reply.status == 0xFF) {
             Log.d(TAG, "register event " + eventType + " not acked");
         }
+    }
+
+    /** 开启/关闭「把手机坐标喂给电台」，并指定坐标来源。 */
+    public void setPositionPushEnabled(boolean enabled, PositionProvider provider) {
+        positionProvider = provider;
+        positionPushEnabled = enabled;
+        lastPositionPushMs = 0L;
+        if (enabled) {
+            positionNotifyRegistered = false;
+        }
+    }
+
+    /**
+     * 注册「位置变化」通知（组 2 命令 6，载荷 4 字节 {@code 00 00 00 0D}）。
+     *
+     * <p>电台只有在注册了这条通知之后才会真正发射 APRS 位置信标 —— 即使坐标是
+     * 由 SET_POSITION 从外部喂进去的也一样。电台重启/重连会清掉这个注册，
+     * 所以每个轮询周期都要确认一次。
+     */
+    private void ensurePositionNotification() {
+        if (positionNotifyRegistered) {
+            return;
+        }
+        try {
+            CommandReply reply = sendCommandSync(BASIC_GROUP, CMD_REGISTER_NOTIFICATION,
+                    new byte[]{0, 0, 0, (byte) EVENT_POSITION_CHANGE});
+            if (reply != null) {
+                positionNotifyRegistered = true;
+                Log.i(TAG, "position change notification registered");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 把手机坐标写进电台（SET_POSITION，组 2 命令 32）。 */
+    private void pushPhonePosition() {
+        PositionProvider p = positionProvider;
+        double[] fix = p != null ? p.getPhonePosition() : null;
+        if (fix == null || fix.length < 2) {
+            return;
+        }
+        byte[] body = buildPositionBody(
+                fix[0], fix[1],
+                fix.length > 2 ? fix[2] : 0.0,
+                fix.length > 3 ? fix[3] : 0.0,
+                fix.length > 4 ? fix[4] : 0.0);
+        try {
+            CommandReply reply = sendCommandSync(BASIC_GROUP, CMD_SET_POSITION, body);
+            if (reply == null) {
+                Log.d(TAG, "set position: no reply");
+            } else if (reply.status != STATUS_SUCCESS) {
+                Log.d(TAG, "set position: status=0x" + Integer.toHexString(reply.status));
+            } else {
+                if (!positionPushLogged) {
+                    positionPushLogged = true;
+                    diag(">>> 已把手机坐标喂给电台：" + String.format(Locale.US, "%.5f, %.5f", fix[0], fix[1])
+                            + "（每 15 秒一次，电台自己定位成功后会以自身 GPS 为准）");
+                }
+                Log.i(TAG, "phone position sent to radio");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * SET_POSITION 的 18 字节载荷（大端）：
+     * {@code lat(3) lon(3) alt(2) speed(2) heading(2) utc秒(4) accuracy(2)}。
+     * 经纬度为「度 × 60 × 500」的 24 位定点数（2 的补码，负值要在 3 字节里截断）。
+     */
+    private static byte[] buildPositionBody(double lat, double lon,
+                                            double altMetres, double speedKnots,
+                                            double headingDegrees) {
+        int latRaw = (int) Math.round(lat * 60.0 * 500.0) & 0xFFFFFF;
+        int lonRaw = (int) Math.round(lon * 60.0 * 500.0) & 0xFFFFFF;
+        int alt = (int) Math.max(0, Math.min(65535, Math.round(altMetres)));
+        int speed = (int) Math.max(0, Math.min(65535, Math.round(speedKnots)));
+        int heading = (int) Math.max(0, Math.min(65535, Math.round(headingDegrees)));
+        long utcSec = System.currentTimeMillis() / 1000L;
+        byte[] b = new byte[18];
+        b[0] = (byte) ((latRaw >> 16) & 0xFF);
+        b[1] = (byte) ((latRaw >> 8) & 0xFF);
+        b[2] = (byte) (latRaw & 0xFF);
+        b[3] = (byte) ((lonRaw >> 16) & 0xFF);
+        b[4] = (byte) ((lonRaw >> 8) & 0xFF);
+        b[5] = (byte) (lonRaw & 0xFF);
+        b[6] = (byte) ((alt >> 8) & 0xFF);
+        b[7] = (byte) (alt & 0xFF);
+        b[8] = (byte) ((speed >> 8) & 0xFF);
+        b[9] = (byte) (speed & 0xFF);
+        b[10] = (byte) ((heading >> 8) & 0xFF);
+        b[11] = (byte) (heading & 0xFF);
+        b[12] = (byte) ((utcSec >> 24) & 0xFF);
+        b[13] = (byte) ((utcSec >> 16) & 0xFF);
+        b[14] = (byte) ((utcSec >> 8) & 0xFF);
+        b[15] = (byte) (utcSec & 0xFF);
+        b[16] = 0;
+        b[17] = 0;
+        return b;
     }
 
     /**

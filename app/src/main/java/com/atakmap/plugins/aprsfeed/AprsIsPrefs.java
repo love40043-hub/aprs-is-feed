@@ -50,6 +50,8 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_COT_UPLINK = "aprsfeed_cot_uplink";
     /** 双向网关（IS→RF 下行）：服务器收到的台站转发到电台发射。默认关。 */
     public static final String PREF_APRSIS_RF_DOWNLINK = "aprsfeed_rf_downlink";
+    /** 把手机 GPS 坐标喂给蓝牙电台（SET_POSITION）：电台自己没定位时也能发带坐标的信标。默认关。 */
+    public static final String PREF_APRSIS_FEED_PHONE_GPS = "aprsfeed_feed_phone_gps";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -418,6 +420,15 @@ public final class AprsIsPrefs {
 
     public static void setRfDownlink(Context context, boolean on) {
         set(context, PREF_APRSIS_RF_DOWNLINK, String.valueOf(on));
+    }
+
+    /** 把手机 GPS 坐标喂给蓝牙电台（组 2 命令 32 SET_POSITION）。默认关。 */
+    public static boolean getFeedPhoneGps(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_FEED_PHONE_GPS, "false"));
+    }
+
+    public static void setFeedPhoneGps(Context context, boolean on) {
+        set(context, PREF_APRSIS_FEED_PHONE_GPS, String.valueOf(on));
     }
 
     // ---------------------------------------------------------------------

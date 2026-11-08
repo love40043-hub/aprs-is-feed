@@ -131,6 +131,7 @@ public final class AprsIsManager {
         this.digiCoexist = AprsIsPrefs.getDigiCoexist(context);
         this.cotUplink = AprsIsPrefs.getCotUplink(context);
         this.rfDownlink = AprsIsPrefs.getRfDownlink(context);
+        this.feedPhoneGps = AprsIsPrefs.getFeedPhoneGps(context);
         if (digiEnabled) {
             String call = AprsIsPrefs.getLoginCall(context);
             if (call != null && !call.trim().isEmpty()) {
@@ -554,6 +555,8 @@ public final class AprsIsManager {
     private volatile boolean cotUplink;
     /** 双向网关（IS→RF 下行）。默认关。 */
     private volatile boolean rfDownlink;
+    /** 是否把手机（ATAK 自身）GPS 坐标喂给蓝牙电台（SET_POSITION）。 */
+    private volatile boolean feedPhoneGps;
 
     /** 双向网关节流：同呼号 30s 最多发射一次（IS 台站通常 30s 一报，防过度发射）。 */
     private static final long RF_DOWNLINK_THROTTLE_MS = 30_000L;
@@ -612,6 +615,8 @@ public final class AprsIsManager {
         }
         r.setCallsignListener(this::onSelfRadioCall);
         r.setDiagListener(this::appendLog);   // 读呼号失败/回包异常直接进面板 LOG
+        // 把手机（ATAK 自身）坐标喂给电台：电台自己没 GPS 定位时，信标里也能带经纬度。
+        r.setPositionPushEnabled(feedPhoneGps, this::phoneFix);
         r.start();
         appendLog(">>> 信道读取启动（威诺私有协议）");
     }
@@ -855,6 +860,54 @@ public final class AprsIsManager {
         }
         appendLog(on ? ">>> 双向网关（IS→RF）: 开" : ">>> 双向网关（IS→RF）: 关");
         Log.i(TAG, "rfDownlink=" + on);
+    }
+
+    /**
+     * 把手机 GPS 坐标喂给蓝牙电台（组 2 命令 32 SET_POSITION）。
+     *
+     * <p>用途：电台自己没定上位（室内、冷启动）时，它的 APRS 信标里没有经纬度，
+     * 既不图上也不画线；喂进去之后信标带坐标，ATAK 这边就能正常显示。</p>
+     */
+    public void setFeedPhoneGps(boolean on) {
+        feedPhoneGps = on;
+        AprsIsPrefs.setFeedPhoneGps(context, on);
+        RadioChannelReader r = channelReader;
+        if (r != null) {
+            r.setPositionPushEnabled(on, this::phoneFix);
+        }
+        appendLog(on ? ">>> 把手机 GPS 坐标喂给电台: 开（每 15 秒一次）"
+                : ">>> 把手机 GPS 坐标喂给电台: 关");
+        Log.i(TAG, "feedPhoneGps=" + on);
+    }
+
+    /**
+     * 手机（ATAK 自身）当前坐标，供 {@link RadioChannelReader} 写进电台。
+     * 与画线用的 self 点是同一个来源：{@code MapView.getSelfMarker()}。
+     * 未定位（无有效坐标或 (0,0) 占位）返回 null。
+     *
+     * @return {纬度, 经度, 海拔米}；速度与航向固定给 0（静态点位）
+     */
+    private double[] phoneFix() {
+        try {
+            com.atakmap.android.maps.Marker self = mapView != null ? mapView.getSelfMarker() : null;
+            com.atakmap.coremap.maps.coords.GeoPoint p = self != null ? self.getPoint() : null;
+            if (p == null || !p.isValid()
+                    || Math.abs(p.getLatitude()) < 0.01
+                    || Math.abs(p.getLongitude()) < 0.01) {
+                return null;
+            }
+            double alt = 0.0;
+            try {
+                if (!Double.isNaN(p.getAltitude())) {
+                    alt = p.getAltitude();
+                }
+            } catch (Exception ignored) {
+            }
+            return new double[]{p.getLatitude(), p.getLongitude(), alt};
+        } catch (Exception e) {
+            Log.w(TAG, "phone fix unavailable: " + e.getMessage());
+            return null;
+        }
     }
 
     /** IS 台站 → 电台发射（双向网关）。网络读线程调用；sendRawBytes 内部已串行化。 */

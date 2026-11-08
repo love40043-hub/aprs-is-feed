@@ -69,6 +69,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox digiBox;
     private CheckBox digiCoexistBox;
     private CheckBox cotUplinkBox;
+    private CheckBox feedGpsBox;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -129,6 +130,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncDigiBox();
         syncDigiCoexistBox();
         syncCotUplinkBox();
+        syncFeedGpsBox();
         syncRfDownlinkBox();
         syncReceiveBox();
         syncBtToggleButton();
@@ -405,6 +407,28 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         root.addView(cotUplinkBox, matchWrap());
+
+        // 把手机 GPS 坐标喂给蓝牙电台：电台自己没定上位（室内/冷启动）时，
+        // 它的信标里就没有经纬度，既不图上也不画线；喂进去之后信标带坐标。
+        feedGpsBox = new CheckBox(pluginContext);
+        feedGpsBox.setText("把手机 GPS 坐标喂给电台（电台没定位也能发带坐标的信标）");
+        feedGpsBox.setTextColor(0xFFCCCCCC);
+        feedGpsBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        feedGpsBox.setPadding(0, dp(2), 0, dp(2));
+        feedGpsBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setFeedPhoneGps(checked);
+            }
+        });
+        root.addView(feedGpsBox, matchWrap());
+
+        TextView feedGpsHint = new TextView(pluginContext);
+        feedGpsHint.setText("坐标取自 ATAK 自身的蓝点（与连线终点同一个点），每 15 秒写一次电台；"
+                + "电台自己定位成功后仍以自身 GPS 为准。");
+        feedGpsHint.setTextColor(0xFF78909C);
+        feedGpsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        feedGpsHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(feedGpsHint, matchWrap());
 
         // Range filter (km, centred on the current map view)
         root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
@@ -825,9 +849,26 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
     }
 
+    /** Syncs the 「把手机 GPS 坐标喂给电台」 checkbox with the SAVED setting. */
+    private void syncFeedGpsBox() {
+        if (feedGpsBox == null) {
+            return;
+        }
+        boolean checked = AprsIsPrefs.getFeedPhoneGps(pluginContext);
+        if (feedGpsBox.isChecked() == checked) {
+            return;
+        }
+        feedGpsBox.setOnCheckedChangeListener(null);
+        feedGpsBox.setChecked(checked);
+        feedGpsBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setFeedPhoneGps(c);
+            }
+        });
+    }
+
     /** Syncs the 双向网关 checkbox with the SAVED setting. */
-    private void syncRfDownlinkBox() {
-        if (rfDownlinkBox == null) {
+    private void syncRfDownlinkBox() {        if (rfDownlinkBox == null) {
             return;
         }
         boolean checked = AprsIsPrefs.getRfDownlink(pluginContext);
@@ -1264,6 +1305,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         btStatusView = null;
         channelView = null;
         radioCallView = null;
+        feedGpsBox = null;
         logBuffer.clear();
     }
 }
