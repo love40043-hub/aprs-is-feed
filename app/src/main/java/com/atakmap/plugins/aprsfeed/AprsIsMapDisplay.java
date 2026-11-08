@@ -62,6 +62,11 @@ public final class AprsIsMapDisplay {
     private static final int LINK_STROKE_COLOR = 0xFFFF5722;
     /** 直连（0 跳，没经过任何中继）连线颜色：青蓝，与中继链区分。 */
     private static final int LINK_DIRECT_COLOR = 0xFF00E5FF;
+    /**
+     * 本机电台（登录呼号）自己上报信标时的连线颜色：黄色。蓝牙电台就在终端旁边，
+     * 这条线本来就只有几米，用别的颜色把「我自己」和「别的 RF 台站」区分开。
+     */
+    private static final int LINK_SELF_COLOR = 0xFFFFEB3B;
 
     private final MapView mapView;
     private final Context context;
@@ -184,17 +189,38 @@ public final class AprsIsMapDisplay {
                     || Math.abs(prev.lon - pos.longitude) > 1e-5);
         mapView.post(() -> {
             upsertMarker(uid, pos.sourceCall, gp, iconPath, comment, path);
-            if (drawLink) {
-                updateLink(pos.sourceCall, gp, path);
-            }
-            if (moved) {
-                refreshLinksUsing(callUpper);
+            // 画线是附加物：这里出任何异常都不能影响站台上图（Marker 已在上面加好）
+            try {
+                if (drawLink) {
+                    updateLink(pos.sourceCall, gp, path);
+                }
+                if (moved) {
+                    refreshLinksUsing(callUpper);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "link update failed: " + e.getMessage());
             }
         });
     }
 
     private static String callKey(String call) {
         return call != null ? call.trim().toUpperCase(Locale.US) : "";
+    }
+
+    /**
+     * 该呼号是不是「本机电台自己」——按登录呼号的基呼号比对（忽略 SSID，
+     * 所以 BG6KYT-9 与 BG6KYT-7 都算自己）。未配置登录呼号（N0CALL）时不匹配
+     * 任何台站，避免把一条无关的线染成黄色。
+     */
+    private boolean isSelfRadioCall(String call) {
+        if (call == null || call.trim().isEmpty()) {
+            return false;
+        }
+        String mine = AprsIsPrefs.normalizeBase(AprsIsPrefs.getLoginCall(context));
+        if (mine.isEmpty() || "N0CALL".equals(mine)) {
+            return false;
+        }
+        return mine.equals(AprsIsPrefs.normalizeBase(call));
     }
 
     private void upsertMarker(String uid, String displayCall, GeoPoint gp,
@@ -283,7 +309,8 @@ public final class AprsIsMapDisplay {
         }
         String key = callKey(srcCall);
         List<String> missingDigis = new ArrayList<>();
-        List<GeoPoint> pts = buildLinkPoints(src, pathRaw, missingDigis);
+        String[] lastHopCall = new String[1];
+        List<GeoPoint> pts = buildLinkPoints(src, pathRaw, missingDigis, lastHopCall);
         if (!missingDigis.isEmpty()) {
             // 纯日志，不影响画线：记录哪些中继没有坐标
             Log.d(TAG, (pts.size() < 2
@@ -304,6 +331,9 @@ public final class AprsIsMapDisplay {
             // 经过具名中继：源站→中继这一段保持橙红；末端中继→本机另画一段蓝色
             hopEnd = selfPoint();
         }
+        // 这条线的两端哪一头是「本机电台自己」（登录呼号）→ 用黄色区分
+        final boolean selfRadio = isSelfRadioCall(srcCall);
+        final boolean hopIsSelf = isSelfRadioCall(lastHopCall[0]);
         LinkState old = links.get(key);
         long now = System.currentTimeMillis();
         if (pts.size() < 2) {
@@ -314,9 +344,10 @@ public final class AprsIsMapDisplay {
             }
             return;
         }
-        String sig = direct
+        String sig = (selfRadio ? "Y|" : "") + (hopIsSelf ? "YH|" : "")
+                + (direct
                 ? directSignature(src, pts.get(1))
-                : linkSignature(pts) + hopSignature(hopEnd);
+                : linkSignature(pts) + hopSignature(hopEnd));
         if (old != null && sig.equals(old.signature)) {
             if (renewTtl) {
                 old.lastUpdateMs = now;   // 源站又发了包，续期 10 分钟
@@ -332,7 +363,7 @@ public final class AprsIsMapDisplay {
         line.setPoints(pts.toArray(new GeoPoint[0]));
         if (direct) {
             line.setStyle(Shape.BASIC_LINE_STYLE_DOTTED);
-            line.setStrokeColor(LINK_DIRECT_COLOR);
+            line.setStrokeColor(selfRadio ? LINK_SELF_COLOR : LINK_DIRECT_COLOR);
             line.setStrokeWeight(1.5);
             line.setMetaString("linkMode", "direct");
         } else {
@@ -354,7 +385,8 @@ public final class AprsIsMapDisplay {
             hopLine = new Polyline(UID_PREFIX + "LINKHOP-" + key);
             hopLine.setPoints(new GeoPoint[]{lastHop, hopEnd});
             hopLine.setStyle(Shape.BASIC_LINE_STYLE_DOTTED);
-            hopLine.setStrokeColor(LINK_DIRECT_COLOR);
+            // 末端中继如果是本机电台自己（登录呼号），同样用黄色
+            hopLine.setStrokeColor(hopIsSelf ? LINK_SELF_COLOR : LINK_DIRECT_COLOR);
             hopLine.setStrokeWeight(1.5);
             hopLine.setMetaString("linkMode", "last");
             hopLine.setMetaBoolean(META_APRSIS_LINK, true);
@@ -456,9 +488,13 @@ public final class AprsIsMapDisplay {
      * is the AX.25 destination, not a relay, so it is skipped. Unfilled
      * {@code WIDE1-1}/{@code WIDE2-1} placeholders and {@code TCPIP}/{@code qA*}
      * server markers are skipped as well — they carry no location.</p>
+     *
+     * @param lastCallOut 长度 ≥1 的数组；返回最后一个「有坐标」的中继呼号
+     *                    （即蓝色/黄色末端线的起点台站），无可解析中继时保持 null
      */
     private List<GeoPoint> buildLinkPoints(GeoPoint src, String pathRaw,
-                                           List<String> missingOut) {
+                                           List<String> missingOut,
+                                           String[] lastCallOut) {
         List<GeoPoint> pts = new ArrayList<>();
         pts.add(src);
         if (pathRaw == null || pathRaw.isEmpty()) {
@@ -487,6 +523,9 @@ public final class AprsIsMapDisplay {
                 continue;
             }
             pts.add(new GeoPoint(st.lat, st.lon));
+            if (lastCallOut != null) {
+                lastCallOut[0] = call;          // 末端线的起点台站
+            }
         }
         return pts;
     }
