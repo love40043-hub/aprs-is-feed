@@ -55,6 +55,11 @@ public final class AprsIsMapDisplay {
      * 反复重绘；末端跳与 0 跳直连都用这个阈值。
      */
     private static final double SELF_MOVE_THRESHOLD_M = 10.0;
+    /**
+     * 连线节点（源站 / 各中继）重画的最小位移门槛：<b>3 米</b>。每个节点都在这个
+     * 范围内的小抖动不触发重画，超过就整条线按最新坐标重算。按真实距离算，不受纬度影响。
+     */
+    private static final double NODE_MOVE_THRESHOLD_M = 3.0;
     /** 本机位置跟随的轮询周期：2 秒（MAP_MOVED 事件之外的兜底）。 */
     private static final long SELF_CHECK_INTERVAL_MS = 2000L;
     private static final int ICON_TARGET_PX = 36;
@@ -363,11 +368,14 @@ public final class AprsIsMapDisplay {
             }
             return;
         }
+        // 结构签名（颜色 / 直连或中继 / 点数 / 原始路径文本）+ 按真实距离判「动没动」。
+        // 坐标不写进字符串，改用 3 米阈值比较，避免「小数位取几位」换算出的距离
+        // 随纬度变化（同样是 4 位小数，在郑州约 11 米，在高纬还要更小）。
         String sig = (selfRadio ? "Y|" : "") + (hopIsSelf ? "YH|" : "")
-                + (direct
-                ? directSignature(src, pts.get(1))
-                : linkSignature(pts) + hopSignature(hopEnd));
-        if (old != null && sig.equals(old.signature)) {
+                + (direct ? "D|" : "R|") + pts.size() + "|"
+                + (pathRaw != null ? pathRaw : "");
+        if (old != null && sig.equals(old.signature)
+                && pointsWithin(pts, old.line, NODE_MOVE_THRESHOLD_M)) {
             if (renewTtl) {
                 old.lastUpdateMs = now;   // 源站又发了包，续期 10 分钟
             }
@@ -573,31 +581,32 @@ public final class AprsIsMapDisplay {
         return pts;
     }
 
-    /** Signature of a polyline (4-decimal lat/lon) — unchanged path keeps the line. */
-    private static String linkSignature(List<GeoPoint> pts) {
-        StringBuilder sb = new StringBuilder(pts.size() * 24);
-        for (GeoPoint p : pts) {
-            sb.append(String.format(Locale.US, "%.4f,%.4f;",
-                    p.getLatitude(), p.getLongitude()));
-        }
-        return sb.toString();
-    }
-
     /**
-     * 直连线的签名：本机坐标只取 3 位小数（约 110 米），GPS 静止抖动不会
-     * 触发反复重建，车动超过这个量才重画。
+     * 已画那条线的每个点是否都还在新点位的 {@code thresholdM} 米以内（点数必须一致）。
+     *
+     * <p>用来判「这条线其实没动」：全部点位移都小于阈值就保留原来的 Polyline，
+     * 只续期老化计时，不重建。阈值按真实距离算，不受纬度影响。</p>
      */
-    private static String directSignature(GeoPoint src, GeoPoint self) {
-        return String.format(Locale.US, "D|%.4f,%.4f|%.3f,%.3f",
-                src.getLatitude(), src.getLongitude(),
-                self.getLatitude(), self.getLongitude());
-    }
-
-    /** 末端跳（中继→本机）的签名；本机点位只取 3 位小数，抗 GPS 抖动。 */
-    private static String hopSignature(GeoPoint hopEnd) {
-        return hopEnd == null ? ""
-                : String.format(Locale.US, "|H%.3f,%.3f",
-                hopEnd.getLatitude(), hopEnd.getLongitude());
+    private static boolean pointsWithin(List<GeoPoint> pts, Polyline line,
+                                        double thresholdM) {
+        if (line == null || pts == null) {
+            return false;
+        }
+        GeoPoint[] cur = line.getPoints();
+        if (cur == null || cur.length != pts.size()) {
+            return false;
+        }
+        for (int i = 0; i < cur.length; i++) {
+            GeoPoint a = cur[i];
+            GeoPoint b = pts.get(i);
+            if (a == null || b == null) {
+                return false;
+            }
+            if (a.distanceTo(b) >= thresholdM) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Start the periodic stale sweeper. Idempotent: starts only once. */
