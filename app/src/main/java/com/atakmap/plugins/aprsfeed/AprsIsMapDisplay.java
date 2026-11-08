@@ -190,6 +190,18 @@ public final class AprsIsMapDisplay {
         final String comment = pos.comment != null ? pos.comment : "";
         final String path = pos.path != null ? pos.path : "";
         final boolean drawLink = fromRf && AprsIsPrefs.getPathLinkEnabled(context);
+        // 本机电台自己发的信标，如果路径里带了「已转发」的中继（带 *），说明这是同一个
+        // 信标的第二份副本（经附近中继转一圈又收回来）。这种副本：
+        //   ① 中继未必有坐标，画不出链；
+        //   ② 就算画得出来，也只是「电台→中继→我」的重复线，会把蓝牙直收那条黄线顶掉。
+        // 用户要求：直接丢弃、不参与任何画线，黄线只由蓝牙直收的那一份维持。
+        final boolean selfRadioSrc = isSelfRadioCall(pos.sourceCall);
+        final boolean digiCopy = !isDirectPath(path);
+        final boolean skipLink = selfRadioSrc && digiCopy;
+        if (skipLink) {
+            Log.d(TAG, "self-radio digipeated copy — log only, no link: "
+                    + pos.sourceCall + " path=" + path);
+        }
         // 这个大台站挪了位置（车台开起来每分钟一个新信标）→ 用到它的链路要重算
         final boolean moved = prev != null
                 && (Math.abs(prev.lat - pos.latitude) > 1e-5
@@ -198,10 +210,10 @@ public final class AprsIsMapDisplay {
             upsertMarker(uid, pos.sourceCall, gp, iconPath, comment, path);
             // 画线是附加物：这里出任何异常都不能影响站台上图（Marker 已在上面加好）
             try {
-                if (drawLink) {
+                if (drawLink && !skipLink) {
                     updateLink(pos.sourceCall, gp, path);
                 }
-                if (moved) {
+                if (moved && !skipLink) {
                     refreshLinksUsing(callUpper);
                 }
             } catch (Exception e) {
