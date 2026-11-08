@@ -417,7 +417,10 @@ public final class RadioChannelReader {
     private static boolean isKnownReplyCommand(int cmd) {
         return cmd == CMD_GET_DEV_INFO || cmd == CMD_REGISTER_NOTIFICATION
                 || cmd == CMD_READ_SETTINGS || cmd == CMD_READ_RF_CH
-                || cmd == CMD_GET_HT_STATUS || cmd == CMD_READ_BSS_SETTINGS;
+                || cmd == CMD_GET_HT_STATUS || cmd == CMD_READ_BSS_SETTINGS
+                // 这两条也是我们自己发的（SET_POSITION / GET_POSITION），
+                // 不回包时不该被当成「固件回了未实现命令」打 HEX 噪音。
+                || cmd == CMD_SET_POSITION || cmd == CMD_GET_POSITION;
     }
 
     /** 同步发送命令并等待回复（2s 超时）。在轮询线程调用。 */
