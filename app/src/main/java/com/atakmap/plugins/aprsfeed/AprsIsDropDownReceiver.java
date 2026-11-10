@@ -304,8 +304,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(showTrackBox, matchWrap());
 
         TextView showTrackHint = new TextView(pluginContext);
-        showTrackHint.setText("收到坐标就落点，不设距离/时间门槛；同一呼号不同后缀（-1、-7）各一条线。"
-                + "站点从地图消失时，它的轨迹线和数据一并清除。");
+        showTrackHint.setText("站点从地图消失时，轨迹线和数据一并清除。");
         showTrackHint.setTextColor(0xFF78909C);
         showTrackHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         showTrackHint.setPadding(0, dp(2), 0, dp(10));
