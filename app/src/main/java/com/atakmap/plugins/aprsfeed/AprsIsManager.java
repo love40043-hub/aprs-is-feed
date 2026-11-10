@@ -714,6 +714,29 @@ public final class AprsIsManager {
     }
 
     // ---------------------------------------------------------------------
+    // APRS 站点轨迹（1.2.5，默认关）
+    // ---------------------------------------------------------------------
+
+    /**
+     * 开关「显示 APRS 站点轨迹」。
+     *
+     * <p>无论开还是关都会先清空已有轨迹（含磁盘）：用户口径是「打开之前的
+     * 数据不再画」，所以每次打开都是从下一个包开始重新起线。</p>
+     */
+    public void setShowTrack(boolean on) {
+        AprsIsPrefs.setShowTrack(context, on);
+        if (display != null) {
+            display.clearTracks();
+        }
+        appendLog(on ? ">>> 显示台站轨迹: ON" : ">>> 显示台站轨迹: OFF");
+        Log.i(TAG, "showTrack=" + on);
+    }
+
+    public boolean isShowTrack() {
+        return AprsIsPrefs.getShowTrack(context);
+    }
+
+    // ---------------------------------------------------------------------
     // Master receive switch: client connects but consumes NO server data
     // ---------------------------------------------------------------------
 

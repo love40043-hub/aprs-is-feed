@@ -52,6 +52,9 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_RF_DOWNLINK = "aprsfeed_rf_downlink";
     /** 把手机 GPS 坐标喂给蓝牙电台（SET_POSITION）：电台自己没定位时也能发带坐标的信标。默认关。 */
     public static final String PREF_APRSIS_FEED_PHONE_GPS = "aprsfeed_feed_phone_gps";
+    /** 显示 APRS 站点轨迹（把每个站点收到的历次坐标连成线）。默认关：
+     *  只有用户自己打开后才开始画，打开之前收到的数据不补画。 */
+    public static final String PREF_APRSIS_SHOW_TRACK = "aprsfeed_show_track";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
@@ -429,6 +432,15 @@ public final class AprsIsPrefs {
 
     public static void setFeedPhoneGps(Context context, boolean on) {
         set(context, PREF_APRSIS_FEED_PHONE_GPS, String.valueOf(on));
+    }
+
+    /** 显示 APRS 站点轨迹开关。默认关：打开后才开始落点画线。 */
+    public static boolean getShowTrack(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_APRSIS_SHOW_TRACK, "false"));
+    }
+
+    public static void setShowTrack(Context context, boolean on) {
+        set(context, PREF_APRSIS_SHOW_TRACK, String.valueOf(on));
     }
 
     // ---------------------------------------------------------------------

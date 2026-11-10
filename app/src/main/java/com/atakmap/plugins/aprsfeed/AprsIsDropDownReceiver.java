@@ -63,6 +63,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox receiveBox;
     private CheckBox hideApfmBox;
     private CheckBox pathLinkBox;
+    private CheckBox showTrackBox;
     private CheckBox uplinkBox;
     private CheckBox rfDownlinkBox;
     private CheckBox voiceBox;
@@ -125,6 +126,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         syncApfmBox();
         syncPathLinkBox();
+        syncShowTrackBox();
         syncUplinkBox();
         syncVoiceBox();
         syncDigiBox();
@@ -286,6 +288,28 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         root.addView(pathLinkBox, matchWrap());
+
+        // APRS 站点轨迹：把每个站点收到的历次坐标连成线（RF 与网络两个来源都算）。
+        // 默认关——只有打开后才开始画，打开之前收到的坐标不补画。
+        showTrackBox = new CheckBox(pluginContext);
+        showTrackBox.setText("显示台站轨迹（每个站点一条线，各自随机配色）");
+        showTrackBox.setTextColor(0xFFCCCCCC);
+        showTrackBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        showTrackBox.setPadding(0, dp(2), 0, dp(2));
+        showTrackBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setShowTrack(checked);
+            }
+        });
+        root.addView(showTrackBox, matchWrap());
+
+        TextView showTrackHint = new TextView(pluginContext);
+        showTrackHint.setText("收到坐标就落点，不设距离/时间门槛；同一呼号不同后缀（-1、-7）各一条线。"
+                + "站点从地图消失时，它的轨迹线和数据一并清除。");
+        showTrackHint.setTextColor(0xFF78909C);
+        showTrackHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        showTrackHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(showTrackHint, matchWrap());
 
         // 网关分组标题（电台 RF ↔ APRS-IS 服务器转发开关）。
         root.addView(buildLabel("网关"), matchWrap());
@@ -749,6 +773,24 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         pathLinkBox.setOnCheckedChangeListener((b, c) -> {
             if (manager != null) {
                 manager.setPathLinkEnabled(c);
+            }
+        });
+    }
+
+    /** Syncs the 显示台站轨迹 checkbox with the SAVED setting without re-triggering it. */
+    private void syncShowTrackBox() {
+        if (showTrackBox == null) {
+            return;
+        }
+        boolean checked = AprsIsPrefs.getShowTrack(pluginContext);
+        if (showTrackBox.isChecked() == checked) {
+            return;
+        }
+        showTrackBox.setOnCheckedChangeListener(null);
+        showTrackBox.setChecked(checked);
+        showTrackBox.setOnCheckedChangeListener((b, c) -> {
+            if (manager != null) {
+                manager.setShowTrack(c);
             }
         });
     }
@@ -1297,6 +1339,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         rangeField = null;
         hideApfmBox = null;
         pathLinkBox = null;
+        showTrackBox = null;
         statusView = null;
         toggleButton = null;
         logView = null;

@@ -1,0 +1,117 @@
+# APRS-IS Feed 1.2.5 发行说明
+
+- 包名（TPP 源码包）：`APRS-IS-Feed-1.2.5-Feed-5.6.0-source-clean.zip`
+- 版本：`ext.PLUGIN_VERSION = "1.2.5"`，`ATAK_VERSION = 5.6.0`
+- 根文件夹：`APRS-IS-Feed/`（无空格，TPP 预检硬要求）
+- 1.2.5 在 TPP 站点**从未签过**（已签过的是 1.0.1 / 1.2.0 / 1.2.1），不触发「重复版本」预检拒绝
+
+## 本次 1.2.5 唯一的新增功能：APRS 站点轨迹
+
+收到台站坐标就在地图上落点，把同一站点的历次坐标用线连起来，视觉上就是"这个站去过哪"。
+RF 电台收的包与 APRS-IS 网络收的包**两个来源都算**——网络数据本来不画路径连线，但照样要画轨迹。
+
+### 口径（全部按用户定的执行，一条没加）
+
+1. **不设距离门槛**：收到坐标就落点。只有「与上一个已落点相距 < **0.5 米**」（等于坐标完全没变）
+   才跳过——这不是距离门槛，而是去重：静止台站每隔几十秒重报同一个坐标，不去重会不断堆零长度线段。
+   先前被否决的 30 m 门槛不做，原因已确认：智能信标在直线段靠"时间+距离"触发没问题，但**转弯时是连续
+   短时间、短距离发信标**，30 m 门槛会把弯道的点全吞掉，一个弯直接拉成直线。
+2. **不设时间门槛**：没有最小上报间隔。
+3. **不设跳点闸**：只要呼号还没从地图上消失，再收到数据就连线。代价是 APRS-IS 登录时的 initial
+   回放、GPS 冷启动漂移会拉出一两条横跨很远的直线——已向用户说明并被接受。
+4. **不设点数上限**：点列表只增不减，点数天然被站点老化封顶。
+5. **轨迹没有独立 TTL**：完全跟随站点。站点按面板设置的老化时间（默认 **61 分钟**）从地图移除时，
+   它的轨迹线与磁盘数据在同一处代码里一起删除。
+6. **站点身份 = 呼号 + SSID 整串**（`callKey()` 转大写，与既有"呼号+SSID 整串精确比对"口径一致）：
+   `BG6KYT-1` 与 `BG6KYT-7` 是两个站点、两条轨迹，各自颜色。
+7. **每个站点一条线、颜色不同**：轨迹颜色在建轨迹时**一次性分配并存进 `TrackState.color`**，
+   不每帧重算（否则会闪色）。取色不是纯随机 RGB，而是限定在可用色域内：
+   - 已用于路径连线的三种颜色各让开 ±22°，得两段可用色相：**76°–164°** 与 **208°–360°**
+     （橙红 `0xFFFF5722` ≈14°、黄 `0xFFFFEB3B` ≈54°、青蓝 `0xFF00E5FF` ≈186°）；
+   - 饱和度 **0.70–1.00**、明度 **0.80–1.00**，保证压在浅色地图底上仍然看得清；
+   - 取色种子来自呼号整串哈希，**同一呼号重启后仍是同色**；新色与当前活跃轨迹色比一遍，
+     色相差 <12° 或 RGB 欧氏距离 <60 就换种子重抽（最多 24 次）；
+   - LOG 打一行 `轨迹站点 BG6KYT-7 配色 #xxxxxx`，方便现场对照哪条线是谁。
+8. **落盘**（用户要求"临时存硬盘，消失后删除"）：
+   - 目录 `getFilesDir()/aprsfeed_tracks/<呼号大写>.csv`，格式一点一行 `时间戳,lat,lon`；
+   - 写策略：点先进内存缓冲，**攒够 10 点或每 20 秒**批量 append（避免 1 Hz 台站每秒写盘）；
+   - **绘图只从内存读**，写盘是"写后不管"，走独立单线程 `trackIo`，绝不阻塞 UI；
+   - 站点老化扫掉时**同一帧删文件**；CLEAR MAP 与插件销毁删整个目录；
+   - 启动/首次见到某呼号时，若磁盘有它上一轮的轨迹就**接回来重建折线**；文件 mtime 已经超过
+     老化时间的残骸直接删掉不恢复。
+   - 已知边界：断电 / 被系统强杀时，最多丢最后 <20 秒尚未落盘的点。
+9. **设置面板新增复选框「显示台站轨迹（每个站点一条线，各自随机配色）」**，**默认关闭**。
+   钩子只在 `onPosition` 里判开关：**开关打开之前收到的数据不补画**，打开那一刻也不做历史回填
+   （开关切换时先清空已有轨迹，从下一个包开始重新起线）。关闭开关会清掉已画轨迹（与既有
+   「显示 RF 连线」关闭即 `clearLinks()` 的处理方式对齐）。
+10. **与既有规则的交互**：
+    - 本机电台的中继转发副本（原本 `skipLink` 命中只进 LOG 不画线）**轨迹照样追加**——两份坐标相同，
+      会被 0.5 m 去重挡掉；不追加反而会让轨迹断一截。
+    - 同一呼号既走 RF 又走 IS，共用一条轨迹；不给 ATAK 自身蓝点画轨迹（ATAK 自带 breadcrumb）。
+    - 轨迹与"路径连线"是**两套独立 Polyline、两套独立 UID**（`APRSIS-TRACK-<呼号>` vs
+      `APRSIS-LINK-<呼号>`）：路径连线回答"这包怎么来的"，轨迹回答"这站去过哪"，互不干扰。
+11. **已知视觉表现**（已交代）：`BG6KYT-7` 发的是未压缩格式报文（`0.01 分` 格点，纬度 18.5 m /
+    经度约 11.4 m），静止时坐标会在相邻格点间来回跳，轨迹是一个 20 米级的"小毛球"；压缩格式报文
+    只有 ±2–5 m GPS 抖动。市区放大能看见，不影响"走过哪、在哪拐弯"的判读。
+
+## 代码落点
+
+| 文件 | 改动 |
+|---|---|
+| `AprsIsMapDisplay.java` | 常量块（`TRACK_DEDUP_M=0.5`、`TRACK_STROKE_WIDTH=3`、`TRACK_UID_PREFIX=UID_PREFIX+"TRACK-"`、`META_APRSIS_TRACK`、`TRACK_DIR_NAME="aprsfeed_tracks"`、`TRACK_FLUSH_POINTS=10`、`TRACK_FILE_MAX_BYTES=4MB`）；字段 `tracks` / `trackIo`；内部类 `TrackState`；`appendTrack()` / `renderTrack()` / `trackColorFor()` / `hsvToArgb()` / `rgbToHue()` / `flushTrackBuffer()` / `appendToTrackFile()` / `readTrackFile()` / `removeTrack()` / `clearTracks()`；`onPosition` 的 `mapView.post` 内 `upsertMarker` 之后加轨迹钩子（try/catch 隔离）；`sweepStaleStations()` 站点老化处删轨迹、开关关闭时 `clearTracks()`；`clearAll()` 与路径过滤移除同步删轨迹；`dispose()` 优雅关闭 `trackIo` |
+| `AprsIsPrefs.java` | 新增 `PREF_APRSIS_SHOW_TRACK = "aprsfeed_show_track"` + `getShowTrack()`（默认 `"false"`）/ `setShowTrack()` |
+| `AprsIsManager.java` | 新增 `setShowTrack(boolean)` / `isShowTrack()`（仿 `setPathLinkEnabled`；开关切换先 `display.clearTracks()` 并写一行 LOG） |
+| `AprsIsDropDownReceiver.java` | 新增 `showTrackBox` 复选框 + 灰字说明，接入 `syncShowTrackBox()` 与 `dispose` 置空 |
+| `build.gradle` | `ext.PLUGIN_VERSION = "1.2.5"` |
+
+## 校验记录（本机）
+
+- 全量源码 javac 对真实 `main.jar` + Android 框架 stub：**EXIT=0**，**80 class**
+  （79 + 内部类 `TrackState`）
+  - 中途两处编译错误已按真实代码修：①stub 里 `android.graphics.Color` 只有常量、没有
+    `HSVToColor/colorToHSV/red/green/blue` 方法 → 改为自己实现 `hsvToArgb()` / `rgbToHue()`，
+    顺带去掉对 `android.graphics.Color` 的依赖；②`distanceMeters()` 是 4 个 double 参数，
+    首次调用误传了 `GeoPoint` → 改为传 `gp.getLatitude()/getLongitude()`。
+- 轨迹判据脚本 `aprs_track_check.py`：**35/35 PASS**
+  - 源码规则 30 项：0.5 m 去重常量存在、无 `TRACK_MIN_MOVE` / `TRACK_MIN_INTERVAL` /
+    `TRACK_JUMP` / `TRACK_MAX_POINTS` / `TRACK_TTL`；落点只在 `getShowTrack()` 之后；
+    UID / 实线 / 线宽 3 / 点数 ≥2 才建线；站点老化、路径过滤、`clearAll()` 三处联动删轨迹；
+    落盘目录 / 后台单线程 / 攒 10 点批量写 / mtime 清残骸；开关默认 `false`；版本 1.2.5 且不再留 1.2.4。
+  - 配色 3 项：与 Java 同构的算法跑 20 个真实呼号 —— 色相全部落在可用两段、
+    与三条路径线颜色最小色相距离 ≥22°、20 个站点两两不撞色、同呼号两次结果完全一致、
+    与三条路径线颜色值不相撞。
+  - 落点去重 2 项：模拟序列「首包 → 同坐标重复包 → 0.3 m 重复副本 → 移动 6 m → 移动 2 m →
+    量化抖动 18.5 m → 再报同坐标 → 转弯 4 m」，点数 = 1/1/1/2/3/4/4/5；
+    **6 m 与 2 m 的位移都落点**（若按被否决的 30 m 门槛只会剩 2 点），证明确实没有距离门槛。
+- 既有四条规则回归脚本同轮全过：`aprs_link_refresh_check.py`（16 用例）、
+  `aprs_path_link_check.py`（11）、`aprs_self_call_color_check.py`（10）、
+  `aprs_self_relay_skip_check.py`（9，用例取自真机 14:16:49 直发 / 14:16:51 经 `BH6IDD-1*` 转发）。
+- 判据脚本首轮 1 项 FAIL（`STATION_TIE_STALE`）：脚本正则把"老化删站点"与"删轨迹"之间隔的
+  一行注释算成不匹配；按真实代码把断言改成跨行匹配后重跑 35/35 全过。**是断言写窄了，不是代码缺陷**。
+
+## 待真机验证（明天开车）
+
+1. 走动 100 m 以上，看 `BG6KYT-7` 的信标坐标是否真的随位置变化（室内三条信标坐标完全一致，
+   只能证明手机没动，证不了轨迹跟车）。
+2. 打开轨迹开关后，线是否真的跟着走、转弯是否保留（这是本次功能的核心验收点）。
+3. 本机电台黄线起终点是否随电台/终端移动重画。
+4. 经 `BH6IDD-1*` 转发的副本是否仍只进 LOG、不顶掉黄线。
+
+## 包体
+
+| 项 | 值 |
+|---|---|
+| 文件 | `APRS-IS-Feed-1.2.5-Feed-5.6.0-source-clean.zip` |
+| 字节数 | **527,257 B** |
+| 条目数 | **117** |
+| SHA-256 | `CC48DB50E1998B1C69A11213A44D8482D0FD76953AAAA96BF136F19CDC2DE4E6` |
+| git blob | `9461ea1e9ac93ff382516db3e24cb2478845dcf4` |
+| 结构 | 根文件夹唯一 `APRS-IS-Feed/`（无空格）；`gradlew` 权限 `0755`（`external_attr` 直读）；无中文文件名；已剔除 `main.jar` / `android_keystore` / 整个 `gradle/takdev/` 目录 / 三份 `RELEASE-*.md`；`PLUGIN_VERSION = "1.2.5"`；takdev `'2.+'`；proguard 保留 `-keep class com.atakmap.plugins.aprsfeed`；无 `ndkVersion` |
+
+两条独立校验路径同轮全过：
+- 打包脚本自身断言 **44 项全 True、EXIT=0**（其中 1.2.5 轨迹相关 14 项 + `README_1.2.5`）；
+- 解压到临时目录后独立复验 **61 项全 True、EXIT=0**（其中 1.2.5 相关 18 项，含 `TRACK_NO_LIMITS`
+  反向确认没有任何 `TRACK_MIN_MOVE / MIN_INTERVAL / MAX_POINTS / JUMP / TTL` 常量，以及
+  `GRADLEW_EXEC` 直接读 zip 条目 `external_attr`——Windows 解压不会还原 Unix 权限位，
+  用 `os.stat` 判权限会给出假结果）。
+

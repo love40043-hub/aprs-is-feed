@@ -19,11 +19,21 @@ import com.atakmap.coremap.maps.assets.Icon;
 import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.plugins.aprsfeed.ax25.AprsSymbolMapper;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Renders APRS-IS stations on the ATAK map using standard APRS symbols.
@@ -75,6 +85,28 @@ public final class AprsIsMapDisplay {
      */
     private static final int LINK_SELF_COLOR = 0xFFFFEB3B;
 
+    // ------------------------------------------------------------------
+    // APRS 站点轨迹（1.2.5）
+    // ------------------------------------------------------------------
+
+    /** 轨迹条目 meta 标记（与站台 marker、路径连线区分，便于清空）。 */
+    private static final String META_APRSIS_TRACK = "uvpro_aprsis_track";
+    private static final String TRACK_UID_PREFIX = UID_PREFIX + "TRACK-";
+    /**
+     * 轨迹落点的唯一去重门槛：<b>0.5 米</b>。它判的是「坐标有没有变」，不是距离
+     * 门槛——用户口径是收到坐标就落点，静止台站重复报同一坐标时才跳过（否则
+     * 原地堆零长度线段，纯浪费内存）。
+     */
+    private static final double TRACK_DEDUP_M = 0.5;
+    /** 轨迹线宽：比路径连线粗，实线，形状上与虚线/点线区分。 */
+    private static final int TRACK_STROKE_WIDTH = 3;
+    /** 轨迹落盘目录（ATAK 数据目录下，卸载即清）。 */
+    private static final String TRACK_DIR_NAME = "aprsfeed_tracks";
+    /** 待落盘缓冲攒够这么多点就批量写一次（减少 fsync 次数，省电）。 */
+    private static final int TRACK_FLUSH_POINTS = 10;
+    /** 恢复历史轨迹时，单文件超过这个大小直接丢弃（防异常残骸）。 */
+    private static final long TRACK_FILE_MAX_BYTES = 4L * 1024 * 1024;
+
     private final MapView mapView;
     private final Context context;
     private final Map<String, StationState> stations = new ConcurrentHashMap<>();
@@ -82,6 +114,13 @@ public final class AprsIsMapDisplay {
     private final Map<String, StationState> byCallUpper = new ConcurrentHashMap<>();
     /** 每源台站一条"当前路径"连线：key = 源呼号（大写）。 */
     private final Map<String, LinkState> links = new ConcurrentHashMap<>();
+    /**
+     * 每站点一条轨迹：key = 呼号整串（大写，含 SSID）。{@code BG6KYT-1} 与
+     * {@code BG6KYT-7} 是两个站点，两条轨迹、两个颜色。
+     */
+    private final Map<String, TrackState> tracks = new ConcurrentHashMap<>();
+    /** 轨迹落盘用的单线程（写盘绝不能在 UI 线程做，也不能挡住绘图）。 */
+    private final ExecutorService trackIo = Executors.newSingleThreadExecutor();
     private volatile MapGroup group;
     /**
      * 老化扫描是否已启动（幂等）。必须与 APRS-IS 是否连接无关：只连蓝牙电台
@@ -149,6 +188,36 @@ public final class AprsIsMapDisplay {
         }
     }
 
+    /**
+     * 一个站点的轨迹运行时状态。
+     *
+     * <p>点列表只增不减（用户口径：不设点数上限），生命周期完全跟随站点：
+     * 站点被 61 分钟老化扫掉时，连同磁盘文件一起删除。</p>
+     */
+    private static final class TrackState {
+        /** 呼号整串（大写，含 SSID），同时是磁盘文件名。 */
+        final String key;
+        final String displayCall;
+        /** 该站点固定使用的轨迹颜色（首次建线时分配，之后不再变）。 */
+        final int color;
+        final List<GeoPoint> pts = new ArrayList<>();
+        /** 点数 ≥2 时才懒创建；只有 1 个点画不出线。 */
+        Polyline line;
+        /** 待 append 到磁盘的缓冲（攒批写，减少 fsync）。 */
+        final StringBuilder writeBuf = new StringBuilder();
+        int pendingPoints;
+        volatile long lastSeenMs;
+        volatile double lastLat;
+        volatile double lastLon;
+        volatile boolean hasPoint;
+
+        TrackState(String key, String displayCall, int color) {
+            this.key = key;
+            this.displayCall = displayCall;
+            this.color = color;
+        }
+    }
+
     public AprsIsMapDisplay(MapView mapView, Context context) {
         this.mapView = mapView;
         this.context = context;
@@ -208,6 +277,15 @@ public final class AprsIsMapDisplay {
                     || Math.abs(prev.lon - pos.longitude) > 1e-5);
         mapView.post(() -> {
             upsertMarker(uid, pos.sourceCall, gp, iconPath, comment, path);
+            // 轨迹：开关打开后，收到的每一个坐标都落点（RF 与 APRS-IS 两个来源都算）。
+            // 开关打开之前收到的数据不补画——这里只处理「此刻之后」的新包。
+            if (AprsIsPrefs.getShowTrack(context)) {
+                try {
+                    appendTrack(callUpper, pos.sourceCall, gp);
+                } catch (Exception e) {
+                    Log.w(TAG, "track append failed: " + e.getMessage());
+                }
+            }
             // 画线是附加物：这里出任何异常都不能影响站台上图（Marker 已在上面加好）
             try {
                 if (drawLink && !skipLink) {
@@ -621,6 +699,386 @@ public final class AprsIsMapDisplay {
         return true;
     }
 
+    // ------------------------------------------------------------------
+    // APRS 站点轨迹
+    // ------------------------------------------------------------------
+
+    /**
+     * 追加一个轨迹点（UI 线程调用）。
+     *
+     * <p>判据只有一条：与上一个已落点相距 <b>0.5 米</b>（等于坐标没变）就跳过。
+     * 没有距离门槛、没有时间门槛、没有跳点闸、没有点数上限——用户口径是「收到
+     * 坐标就落点，一路连下去」，点数天然被站点 61 分钟老化封顶。</p>
+     */
+    private void appendTrack(String key, String displayCall, GeoPoint gp) {
+        if (key == null || key.isEmpty() || gp == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        TrackState ts = tracks.get(key);
+        if (ts == null) {
+            ts = new TrackState(key, displayCall, trackColorFor(key));
+            // 进程被系统杀掉后重新打开：把上次的轨迹接回来（超过老化时间的残骸直接丢）
+            List<GeoPoint> restored = readTrackFile(key, now);
+            if (!restored.isEmpty()) {
+                ts.pts.addAll(restored);
+                GeoPoint last = restored.get(restored.size() - 1);
+                ts.lastLat = last.getLatitude();
+                ts.lastLon = last.getLongitude();
+                ts.hasPoint = true;
+            }
+            tracks.put(key, ts);
+            Log.d(TAG, "轨迹站点 " + displayCall + " 配色 #"
+                    + String.format(Locale.US, "%06X", ts.color & 0xFFFFFF)
+                    + (restored.isEmpty() ? "" : "，恢复 " + restored.size() + " 点"));
+        }
+        ts.lastSeenMs = now;
+        if (ts.hasPoint
+                && distanceMeters(ts.lastLat, ts.lastLon,
+                        gp.getLatitude(), gp.getLongitude()) < TRACK_DEDUP_M) {
+            return;                  // 坐标没变（重复包 / 中继副本）→ 不重复落点
+        }
+        ts.pts.add(gp);
+        ts.lastLat = gp.getLatitude();
+        ts.lastLon = gp.getLongitude();
+        ts.hasPoint = true;
+        // 落盘缓冲：一行一点，攒够一批再写
+        ts.writeBuf.append(now).append(',').append(gp.getLatitude())
+                .append(',').append(gp.getLongitude()).append('\n');
+        ts.pendingPoints++;
+        if (ts.pts.size() >= 2) {
+            renderTrack(ts);
+        }
+        if (ts.pendingPoints >= TRACK_FLUSH_POINTS) {
+            flushTrackBuffer(ts, true);
+        }
+    }
+
+    /** 首次建线（或点数变化后）刷新折线；只有 1 个点时不建对象。 */
+    private void renderTrack(TrackState ts) {
+        MapGroup g = ensureGroup();
+        if (g == null || ts.pts.size() < 2) {
+            return;
+        }
+        try {
+            if (ts.line == null) {
+                Polyline line = new Polyline(TRACK_UID_PREFIX + ts.key);
+                line.setPoints(ts.pts.toArray(new GeoPoint[0]));
+                line.setStyle(Shape.BASIC_LINE_STYLE_SOLID);
+                line.setStrokeColor(ts.color);
+                line.setStrokeWeight(TRACK_STROKE_WIDTH);
+                line.setMetaBoolean(META_APRSIS_TRACK, true);
+                line.setMetaString("trackSource", ts.displayCall);
+                line.setTitle(ts.displayCall + " 轨迹");
+                ts.line = line;
+                g.addItem(line);
+            } else {
+                ts.line.setPoints(ts.pts.toArray(new GeoPoint[0]));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "track render failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 给站点分配轨迹颜色：呼号整串哈希 → 可用色域内取色（同一呼号每次同色）。
+     *
+     * <p>可用色相两段：<b>76°–164°</b> 与 <b>208°–360°</b>。已用于路径连线的三种
+     * 颜色各让开 ±22°：中继链橙红 ≈14°、本机电台黄 ≈54°、RF 直连青蓝 ≈186°。
+     * 饱和度 0.70–1.00 / 明度 0.80–1.00，保证压在浅色地图底上也看得清。</p>
+     *
+     * <p>若与当前活跃轨迹的颜色色相差 <12° 或 RGB 距离 <60，换一个种子重抽，
+     * 避免两个站点的线看起来同色。</p>
+     */
+    private int trackColorFor(String key) {
+        for (int attempt = 0; attempt < 24; attempt++) {
+            Random rnd = new Random(hashSalt(key) + attempt * 7919L);
+            float hue = rnd.nextBoolean()
+                    ? 76f + rnd.nextFloat() * 88f        // 76..164
+                    : 208f + rnd.nextFloat() * 152f;     // 208..360
+            float sat = 0.70f + rnd.nextFloat() * 0.30f;
+            float val = 0.80f + rnd.nextFloat() * 0.20f;
+            int color = hsvToArgb(hue, sat, val);
+            if (!trackColorClashes(color, hue)) {
+                return color;
+            }
+        }
+        return hsvToArgb(120f, 0.85f, 0.95f);
+    }
+
+    private boolean trackColorClashes(int color, float hue) {
+        int r = (color >> 16) & 0xFF;
+        int g = (color >> 8) & 0xFF;
+        int b = color & 0xFF;
+        for (TrackState t : tracks.values()) {
+            if (t == null || t.color == color) {
+                continue;
+            }
+            float otherHue = rgbToHue(t.color);
+            float dh = Math.abs(hue - otherHue);
+            dh = Math.min(dh, 360f - dh);
+            int dr = r - ((t.color >> 16) & 0xFF);
+            int dg = g - ((t.color >> 8) & 0xFF);
+            int db = b - (t.color & 0xFF);
+            double rgb = Math.sqrt(dr * dr + dg * dg + db * db);
+            if (dh < 12f || rgb < 60.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** HSV(角度,0–1,0–1) → 不透明 ARGB。自己算，避免依赖 android.graphics.Color。 */
+    private static int hsvToArgb(float hueDeg, float sat, float val) {
+        float h = hueDeg % 360f;
+        if (h < 0f) {
+            h += 360f;
+        }
+        float c = val * sat;
+        float x = c * (1f - Math.abs((h / 60f) % 2f - 1f));
+        float m = val - c;
+        float r;
+        float g;
+        float b;
+        if (h < 60f) {
+            r = c; g = x; b = 0f;
+        } else if (h < 120f) {
+            r = x; g = c; b = 0f;
+        } else if (h < 180f) {
+            r = 0f; g = c; b = x;
+        } else if (h < 240f) {
+            r = 0f; g = x; b = c;
+        } else if (h < 300f) {
+            r = x; g = 0f; b = c;
+        } else {
+            r = c; g = 0f; b = x;
+        }
+        int ri = Math.max(0, Math.min(255, Math.round((r + m) * 255f)));
+        int gi = Math.max(0, Math.min(255, Math.round((g + m) * 255f)));
+        int bi = Math.max(0, Math.min(255, Math.round((b + m) * 255f)));
+        return 0xFF000000 | (ri << 16) | (gi << 8) | bi;
+    }
+
+    /** ARGB → 色相角度（0–360）。 */
+    private static float rgbToHue(int color) {
+        int r = (color >> 16) & 0xFF;
+        int g = (color >> 8) & 0xFF;
+        int b = color & 0xFF;
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        if (max == min) {
+            return 0f;
+        }
+        float d = (float) (max - min);
+        float hue;
+        if (max == r) {
+            hue = 60f * (((g - b) / d) % 6f);
+        } else if (max == g) {
+            hue = 60f * (((b - r) / d) + 2f);
+        } else {
+            hue = 60f * (((r - g) / d) + 4f);
+        }
+        if (hue < 0f) {
+            hue += 360f;
+        }
+        return hue;
+    }
+
+    private static long hashSalt(String key) {
+        long h = 1125899906842597L;
+        for (int i = 0; i < key.length(); i++) {
+            h = 31L * h + key.charAt(i);
+        }
+        return Math.abs(h);
+    }
+
+    /** 真实距离（米）：按度直接算，纬度缩放用中点纬度。 */
+    private static double distanceMeters(double lat1, double lon1,
+                                         double lat2, double lon2) {
+        double dLat = lat2 - lat1;
+        double dLon = lon2 - lon1;
+        double y = dLat * 111320.0;
+        double x = dLon * Math.cos(Math.toRadians((lat1 + lat2) / 2.0)) * 111320.0;
+        return Math.sqrt(x * x + y * y);
+    }
+
+    /** 把缓冲批量写到磁盘（异步，绝不阻塞 UI）。 */
+    private void flushTrackBuffer(TrackState ts, boolean force) {
+        if (ts == null || ts.pendingPoints <= 0) {
+            return;
+        }
+        if (!force && ts.pendingPoints < TRACK_FLUSH_POINTS) {
+            return;
+        }
+        String data = ts.writeBuf.toString();
+        ts.writeBuf.setLength(0);
+        ts.pendingPoints = 0;
+        if (data.isEmpty()) {
+            return;
+        }
+        final String key = ts.key;
+        try {
+            trackIo.execute(() -> appendToTrackFile(key, data));
+        } catch (Exception e) {
+            Log.w(TAG, "track flush submit failed: " + e.getMessage());
+        }
+    }
+
+    private File trackDir() {
+        Context c = context;
+        if (c == null) {
+            return null;
+        }
+        File dir = new File(c.getFilesDir(), TRACK_DIR_NAME);
+        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+            return null;
+        }
+        return dir;
+    }
+
+    private File trackFile(String key) {
+        File dir = trackDir();
+        if (dir == null) {
+            return null;
+        }
+        String safe = key.replaceAll("[^A-Z0-9_-]", "_");
+        return new File(dir, safe + ".csv");
+    }
+
+    /** 磁盘格式：每行 {@code 毫秒时间戳,纬度,经度}。 */
+    private void appendToTrackFile(String key, String data) {
+        File f = trackFile(key);
+        if (f == null) {
+            return;
+        }
+        try (FileOutputStream fos = new FileOutputStream(f, true);
+             OutputStreamWriter w = new OutputStreamWriter(
+                     fos, StandardCharsets.UTF_8)) {
+            w.write(data);
+            w.flush();
+        } catch (Exception e) {
+            Log.w(TAG, "track disk append failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 读取某呼号的历史轨迹（进程重启后接续）。
+     *
+     * <p>文件 mtime 已经超过站点老化时间 → 该站点本该消失，文件直接删掉、不恢复。</p>
+     */
+    private List<GeoPoint> readTrackFile(String key, long now) {
+        List<GeoPoint> out = new ArrayList<>();
+        File f = trackFile(key);
+        if (f == null || !f.isFile()) {
+            return out;
+        }
+        long staleMs = AprsIsPrefs.getStaleMinutes(context) * 60000L;
+        if (now - f.lastModified() > staleMs || f.length() > TRACK_FILE_MAX_BYTES) {
+            deleteTrackFile(key);
+            return out;
+        }
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] parts = line.split(",");
+                if (parts.length < 3) {
+                    continue;
+                }
+                try {
+                    double lat = Double.parseDouble(parts[1].trim());
+                    double lon = Double.parseDouble(parts[2].trim());
+                    if (lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+                            && !(lat == 0.0 && lon == 0.0)) {
+                        out.add(new GeoPoint(lat, lon));
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "track restore failed: " + e.getMessage());
+        }
+        return out;
+    }
+
+    private void deleteTrackFile(String key) {
+        File f = trackFile(key);
+        if (f == null) {
+            return;
+        }
+        try {
+            if (f.exists() && !f.delete()) {
+                Log.w(TAG, "track file delete failed: " + f.getName());
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "track file delete failed: " + e.getMessage());
+        }
+    }
+
+    /** 删掉一个站点的轨迹：折线 + 磁盘文件。站点消失时必须调它。 */
+    private void removeTrack(String key) {
+        TrackState ts = tracks.remove(key);
+        if (ts == null) {
+            return;
+        }
+        MapGroup g = group;
+        if (g != null && ts.line != null) {
+            g.removeItem(ts.line);
+        }
+        ts.writeBuf.setLength(0);
+        ts.pendingPoints = 0;
+        deleteTrackFile(key);
+    }
+
+    /**
+     * 清空全部轨迹（含磁盘）。开关关闭、CLEAR MAP、插件销毁都走这里。
+     *
+     * <p>注意：这也意味着「重新打开开关」是从零点开始画，之前的数据不再补画
+     * ——正是用户要的行为。</p>
+     */
+    public void clearTracks() {
+        List<TrackState> all = new ArrayList<>(tracks.values());
+        tracks.clear();
+        List<Polyline> toRemove = new ArrayList<>();
+        for (TrackState t : all) {
+            if (t != null && t.line != null) {
+                toRemove.add(t.line);
+            }
+        }
+        if (mapView != null && !toRemove.isEmpty()) {
+            mapView.post(() -> {
+                MapGroup g = group;
+                if (g == null) {
+                    return;
+                }
+                for (Polyline p : toRemove) {
+                    g.removeItem(p);
+                }
+            });
+        }
+        try {
+            trackIo.execute(this::deleteAllTrackFiles);
+        } catch (Exception e) {
+            Log.w(TAG, "track clear submit failed: " + e.getMessage());
+        }
+    }
+
+    private void deleteAllTrackFiles() {
+        File dir = trackDir();
+        if (dir == null) {
+            return;
+        }
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            return;
+        }
+        for (File f : fs) {
+            if (f != null && f.isFile() && !f.delete()) {
+                Log.w(TAG, "track file delete failed: " + f.getName());
+            }
+        }
+    }
+
     /** Start the periodic stale sweeper. Idempotent: starts only once. */
     public void startSweeper() {
         if (mapView == null || sweeperStarted) {
@@ -763,6 +1221,7 @@ public final class AprsIsMapDisplay {
         stations.clear();
         byCallUpper.clear();
         links.clear();
+        clearTracks();
         if (mapView == null) {
             return;
         }
@@ -802,6 +1261,7 @@ public final class AprsIsMapDisplay {
                 if (path.toUpperCase(java.util.Locale.US).contains(needle)) {
                     g.removeItem(item);
                     stations.remove(item.getUID());
+                    removeTrack(callKey(item.getTitle()));
                     Log.d(TAG, "path filter removed: " + item.getTitle());
                 }
             }
@@ -826,6 +1286,11 @@ public final class AprsIsMapDisplay {
         lastSelfPoint = null;
         sweeperStarted = false;
         clearAll();
+        // 落盘是异步的：正常关闭（graceful）让排队的写入跑完再退
+        try {
+            trackIo.shutdown();
+        } catch (Exception ignored) {
+        }
     }
 
     private void sweepStaleStations() {
@@ -835,6 +1300,10 @@ public final class AprsIsMapDisplay {
         // 路径显示开关关闭时，已经把在地图上的连线清掉（最多 20 秒内消失）。
         if (!AprsIsPrefs.getPathLinkEnabled(context)) {
             clearLinks();
+        }
+        // 轨迹开关关闭 → 已画的轨迹和磁盘数据一起清掉（重新打开后从零点开始）
+        if (!AprsIsPrefs.getShowTrack(context) && !tracks.isEmpty()) {
+            clearTracks();
         }
         long cutoff = System.currentTimeMillis()
                 - AprsIsPrefs.getStaleMinutes(context) * 60000L;
@@ -852,7 +1321,21 @@ public final class AprsIsMapDisplay {
                     g.removeItem(item);
                     stations.remove(item.getUID());
                     byCallUpper.remove(callKey(st.displayCall));
+                    // 站点消失 → 它的轨迹和磁盘数据一并消失（用户口径）
+                    removeTrack(callKey(st.displayCall));
                     Log.d(TAG, "stale removed: " + item.getTitle());
+                }
+            }
+            // 轨迹：开关开着时，把攒下的点落盘；站点过期则连同折线一起删
+            for (TrackState ts : new java.util.ArrayList<>(tracks.values())) {
+                if (ts == null) {
+                    continue;
+                }
+                if (ts.lastSeenMs < cutoff) {
+                    removeTrack(ts.key);
+                    Log.d(TAG, "track stale removed: " + ts.displayCall);
+                } else {
+                    flushTrackBuffer(ts, true);
                 }
             }
             // 路径连线：10 分钟无更新自动消失；站台仍按设置分钟数（默认 61 分钟）老化
