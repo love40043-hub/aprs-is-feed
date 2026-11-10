@@ -120,6 +120,8 @@ public final class AprsIsMapDisplay {
     private static final float TRACK_BAND_A_LEN = 88f;
     private static final float TRACK_BAND_B_START = 208f;
     private static final float TRACK_BAND_B_LEN = 144f;
+    /** 两段色带接成一条连续的可用色域（232°），配色沿它整段择位，不再被锁死在某一带。 */
+    private static final float TRACK_PALETTE_LEN = TRACK_BAND_A_LEN + TRACK_BAND_B_LEN;
 
     private final MapView mapView;
     private final Context context;
@@ -795,29 +797,31 @@ public final class AprsIsMapDisplay {
     }
 
     /**
-     * 给站点分配轨迹颜色：呼号整串哈希 → 可用色域内取色（同一呼号每次同色）。
+     * 给站点分配轨迹颜色：呼号整串哈希 → 在可用色域里挑一个与在场轨迹错得开的色相。
      *
-     * <p>可用色相两段：<b>76°–164°</b> 与 <b>208°–352°</b>。已用于路径连线的三种
-     * 颜色各让开 ≥22°：中继链橙红 ≈14°、本机电台黄 ≈54°、RF 直连青蓝 ≈186°。
-     * 饱和度 0.70–1.00 / 明度 0.80–1.00，保证压在浅色地图底上也看得清。</p>
+     * <p>可用色相两段：<b>76°–164°</b> 与 <b>208°–352°</b>，接成一条 232° 的连续
+     * 可用色域。已用于路径连线的三种颜色各让开 ≥22°：中继链橙红 ≈14°、本机电台
+     * 黄 ≈54°、RF 直连青蓝 ≈186°。饱和度 0.85–1.00 / 明度 0.72–0.88。</p>
      *
-     * <p>与当前活跃轨迹的最小色相差不足 {@link #TRACK_MIN_HUE_SEP}（45°）时，
-     * 沿所在色带往前推一档再试，而不是重新随机抽——推一档是确定性的，多个站点
-     * 同时进来时颜色能稳定错开，72° 黄绿和 120° 纯绿这种「两种绿」不会再出现。</p>
+     * <p>哈希只决定「从色域的哪一点开始找」，<b>不再决定落在哪一段</b>——早先由哈希
+     * 选色带时，色带 A（76°–164°）整段都是绿的，三个站同时抽到 A 带就是三片浅绿，
+     * 而且推档只在带内绕、永远跳不出绿色。现在沿 232° 整段按 {@link #TRACK_MIN_HUE_SEP}
+     * （45°）一档往前试，第一个与所有在场轨迹都够开的就是它；232° 排不下 5 个以上时
+     * 退到 15° 细扫取最不易混淆者。</p>
      */
     private int trackColorFor(String key) {
         Random rnd = new Random(hashSalt(key));
-        boolean bandA = rnd.nextBoolean();
-        float baseHue = bandA
-                ? TRACK_BAND_A_START + rnd.nextFloat() * TRACK_BAND_A_LEN
-                : TRACK_BAND_B_START + rnd.nextFloat() * TRACK_BAND_B_LEN;
-        float sat = 0.70f + rnd.nextFloat() * 0.30f;
-        float val = 0.80f + rnd.nextFloat() * 0.20f;
+        // 哈希只决定「从 232° 可用色域的哪一点开始找」，不再决定色带——
+        // 早先由哈希定色带时，色带 A（76°–164°）整段都是绿，三站同带就是三片浅绿。
+        float offset = rnd.nextFloat() * TRACK_PALETTE_LEN;
+        float sat = 0.85f + rnd.nextFloat() * 0.15f;
+        float val = 0.72f + rnd.nextFloat() * 0.16f;
 
-        float bestHue = baseHue;
+        float bestHue = paletteHue(offset);
         float bestGap = -1f;
-        for (int step = 0; step < 8; step++) {
-            float hue = shiftInBand(baseHue, bandA, step * TRACK_MIN_HUE_SEP);
+        // 45° 一档扫遍整个色域（232° 容量就是 5 档），第一个够开的就用。
+        for (float d = 0f; d < TRACK_PALETTE_LEN; d += TRACK_MIN_HUE_SEP) {
+            float hue = paletteHue(offset + d);
             int color = hsvToArgb(hue, sat, val);
             float gap = minHueGap(hue);
             if (gap >= TRACK_MIN_HUE_SEP && !rgbTooClose(color)) {
@@ -828,9 +832,9 @@ public final class AprsIsMapDisplay {
                 bestHue = hue;
             }
         }
-        // 站点太多、45° 一档分不过来时退到 15° 细扫，取最不容易混淆的那个。
-        for (int step = 1; step < 16; step++) {
-            float hue = shiftInBand(baseHue, bandA, step * 15f);
+        // 超过 5 个站点、45° 排不开时退到 15° 细扫，取最不容易混淆的那个。
+        for (float d = 15f; d < TRACK_PALETTE_LEN; d += 15f) {
+            float hue = paletteHue(offset + d);
             int color = hsvToArgb(hue, sat, val);
             float gap = minHueGap(hue);
             if (gap > bestGap && !rgbTooClose(color)) {
@@ -841,18 +845,15 @@ public final class AprsIsMapDisplay {
         return hsvToArgb(bestHue, sat, val);
     }
 
-    /**
-     * 在所属色带内沿色环推 {@code deltaDeg} 度（超出带宽就绕回带首）。
-     * 推的过程始终不出色带，所以永远不会撞上路径连线的那三种颜色。
-     */
-    private static float shiftInBand(float baseHue, boolean bandA, float deltaDeg) {
-        float len = bandA ? TRACK_BAND_A_LEN : TRACK_BAND_B_LEN;
-        float start = bandA ? TRACK_BAND_A_START : TRACK_BAND_B_START;
-        float rel = (baseHue - start + deltaDeg) % len;
+    /** 把「可用色域上的第 p 度」映射回真实色相：0–88 落在色带 A，88–232 落在色带 B。 */
+    private static float paletteHue(float p) {
+        float rel = p % TRACK_PALETTE_LEN;
         if (rel < 0f) {
-            rel += len;
+            rel += TRACK_PALETTE_LEN;
         }
-        return start + rel;
+        return rel < TRACK_BAND_A_LEN
+                ? TRACK_BAND_A_START + rel
+                : TRACK_BAND_B_START + (rel - TRACK_BAND_A_LEN);
     }
 
     /** 该色相与所有活跃轨迹颜色的最小色相差（度，环形）；没有轨迹时返回 360。 */
