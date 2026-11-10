@@ -97,6 +97,19 @@ RF 电台收的包与 APRS-IS 网络收的包**两个来源都算**——网络�
 3. 本机电台黄线起终点是否随电台/终端移动重画。
 4. 经 `BH6IDD-1*` 转发的副本是否仍只进 LOG、不顶掉黄线。
 
+## 云编译记录（GitHub Actions）
+
+- 触发方式：`Build civDebug APK` 工作流只有 `workflow_dispatch`，push 不会自动跑，需在 Actions 页手动 Run
+- Run **#72**，commit `fce493a`（main），手动触发 → **Success，总时长 3m 33s（job 3m 29s）**
+- 产物 `aprsfeed-civ-debug-apk`：399 KB（zip 409,084 B，SHA-256 `13FB13765112238326EE7E89A6875C32664F5E45B7FD251FD8D0DE702662D090`），
+  内含 `ATAK-Plugin-APRSFeed-1.2.5-fce493aa-5.6.0-civ-debug.apk`（417,093 B）
+- 产物内 4 个 dex 中第 4 个命中 `aprsfeed_show_track` / `APRSIS-TRACK-` / `aprsfeed_tracks` /
+  中文「显示台站轨迹」/ `aprsfeed_feed_phone_gps` —— 确认轨迹代码与开关文案确实编译进 APK
+- 注：本工作流里的 `assembleCivRelease` 冒烟步骤带 `|| true`，release 变体依赖 TPP 注入的
+  `atak.proguard.mapping`，云端无 takrepo，**发行版仍需走 TPP 流水线**；这里能证明的是代码可编译 + debug APK 可产物化
+- 说明：civDebug 与 TPP 签名不是同一套密钥，若平板上已装了 TPP 签名的旧版本，装这个 debug 包可能报签名冲突，
+  需先卸载旧版（会丢插件里的设置项）。
+
 ## 包体
 
 | 项 | 值 |
