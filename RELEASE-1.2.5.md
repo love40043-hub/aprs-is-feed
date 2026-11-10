@@ -131,10 +131,10 @@ RF 电台收的包与 APRS-IS 网络收的包**两个来源都算**——网络�
 | 项 | 值 |
 |---|---|
 | 文件 | `APRS-IS-Feed-1.2.5-Feed-5.6.0-source-clean.zip` |
-| 字节数 | **528,645 B** |
+| 字节数 | **528,822 B** |
 | 条目数 | **117** |
-| SHA-256 | `463485FA186D3B34DC1FC1088D312EFBE5591E94992EDE97BCF54C85E4E4741F` |
-| git blob | `8117e87f0ebeb1b7a00559d293a568e3b0aaa4f9` |
+| SHA-256 | `8B2F115BD994738ACAE6B5D56FBB9D0DEEDD9C63A5ECA155F9D27841881EA3A0` |
+| git blob | `0cb43c6bf35fd52a39cb73db6f63d15fb916a412` |
 | 结构 | 根文件夹唯一 `APRS-IS-Feed/`（无空格）；`gradlew` 权限 `0755`（`external_attr` 直读）；无中文文件名；已剔除 `main.jar` / `android_keystore` / 整个 `gradle/takdev/` 目录 / 三份 `RELEASE-*.md`；`PLUGIN_VERSION = "1.2.5"`；takdev `'2.+'`；proguard 保留 `-keep class com.atakmap.plugins.aprsfeed`；无 `ndkVersion` |
 
 两条独立校验路径同轮全过：
