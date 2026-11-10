@@ -119,14 +119,14 @@ RF 电台收的包与 APRS-IS 网络收的包**两个来源都算**——网络�
 | 项 | 值 |
 |---|---|
 | 文件 | `APRS-IS-Feed-1.2.5-Feed-5.6.0-source-clean.zip` |
-| 字节数 | **527,257 B** |
+| 字节数 | **528,203 B** |
 | 条目数 | **117** |
-| SHA-256 | `CC48DB50E1998B1C69A11213A44D8482D0FD76953AAAA96BF136F19CDC2DE4E6` |
-| git blob | `9461ea1e9ac93ff382516db3e24cb2478845dcf4` |
+| SHA-256 | `4BB08EBAFAA84117DBD9230F96E453EBBB506E3F25B0C2070164D545D6684EEE` |
+| git blob | `613d13c261d702e8e429a307025a77c35d88df31`（对应源码提交 `970ca18`） |
 | 结构 | 根文件夹唯一 `APRS-IS-Feed/`（无空格）；`gradlew` 权限 `0755`（`external_attr` 直读）；无中文文件名；已剔除 `main.jar` / `android_keystore` / 整个 `gradle/takdev/` 目录 / 三份 `RELEASE-*.md`；`PLUGIN_VERSION = "1.2.5"`；takdev `'2.+'`；proguard 保留 `-keep class com.atakmap.plugins.aprsfeed`；无 `ndkVersion` |
 
 两条独立校验路径同轮全过：
-- 打包脚本自身断言 **44 项全 True、EXIT=0**（其中 1.2.5 轨迹相关 14 项 + `README_1.2.5`）；
+- 打包脚本自身断言 **45 项全 True、EXIT=0**（其中 1.2.5 轨迹相关 15 项 + `README_1.2.5`，含 `TRACK_HUE_SEP_45`）；
 - 解压到临时目录后独立复验 **61 项全 True、EXIT=0**（其中 1.2.5 相关 18 项，含 `TRACK_NO_LIMITS`
   反向确认没有任何 `TRACK_MIN_MOVE / MIN_INTERVAL / MAX_POINTS / JUMP / TTL` 常量，以及
   `GRADLEW_EXEC` 直接读 zip 条目 `external_attr`——Windows 解压不会还原 Unix 权限位，
