@@ -112,11 +112,15 @@ RF 电台收的包与 APRS-IS 网络收的包**两个来源都算**——网络�
 ## 云编译记录（GitHub Actions）
 
 - 触发方式：`Build civDebug APK` 工作流只有 `workflow_dispatch`，push 不会自动跑，需在 Actions 页手动 Run
-- Run **#72**，commit `fce493a`（main），手动触发 → **Success，总时长 3m 33s（job 3m 29s）**
-- 产物 `aprsfeed-civ-debug-apk`：399 KB（zip 409,084 B，SHA-256 `13FB13765112238326EE7E89A6875C32664F5E45B7FD251FD8D0DE702662D090`），
-  内含 `ATAK-Plugin-APRSFeed-1.2.5-fce493aa-5.6.0-civ-debug.apk`（417,093 B）
-- 产物内 4 个 dex 中第 4 个命中 `aprsfeed_show_track` / `APRSIS-TRACK-` / `aprsfeed_tracks` /
-  中文「显示台站轨迹」/ `aprsfeed_feed_phone_gps` —— 确认轨迹代码与开关文案确实编译进 APK
+- Run **#73**，commit `970ca18`：Success 3m 12s，417,480 B —— 这一版仍是「色带内推档」配色，用户装上后
+  看到三条轨迹「都差不多、像浅绿」，即已确认无效的那一版
+- Run **#74**，commit `536c6e1`（main），手动触发 → **Success，总时长 3m 28s**
+  - 产物 `aprsfeed-civ-debug-apk`：zip 409,350 B，SHA-256 `55690A3EA98116F13F3E4B484B0519EF63B83B8ED2E71B1050D7458C65418683`
+  - 内含 `ATAK-Plugin-APRSFeed-1.2.5-536c6e1d-5.6.0-civ-debug.apk`（417,315 B，
+    SHA-256 `08E2FFB957222A5532710161E89BB8381EBC651E06D96E61AAB0184076C6E568`）
+  - dex 复验：`classes4.dex` 命中 `paletteHue` / `trackColorFor` / `TRACK_BAND_A_START`，
+    **`shiftInBand` 已不存在** —— 确认跨色带择位的新配色确实编译进 APK（不是又发了一次旧代码）
+- Run **#72**，commit `fce493a`：Success 3m 33s（已被 #73 取代）
 - 注：本工作流里的 `assembleCivRelease` 冒烟步骤带 `|| true`，release 变体依赖 TPP 注入的
   `atak.proguard.mapping`，云端无 takrepo，**发行版仍需走 TPP 流水线**；这里能证明的是代码可编译 + debug APK 可产物化
 - 说明：civDebug 与 TPP 签名不是同一套密钥，若平板上已装了 TPP 签名的旧版本，装这个 debug 包可能报签名冲突，
