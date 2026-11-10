@@ -106,6 +106,20 @@ public final class AprsIsMapDisplay {
     private static final int TRACK_FLUSH_POINTS = 10;
     /** 恢复历史轨迹时，单文件超过这个大小直接丢弃（防异常残骸）。 */
     private static final long TRACK_FILE_MAX_BYTES = 4L * 1024 * 1024;
+    /**
+     * 两条轨迹之间至少要让开这么多色相（度）。12° 太松：76°的黄绿和 120°的纯绿
+     * 在 ATAK 灰底地图上看起来就是同一种绿，所以提到 45°。
+     */
+    private static final float TRACK_MIN_HUE_SEP = 45f;
+    /**
+     * 轨迹可用色相两段（左闭右开）：76°–164° 与 208°–352°。两段各给路径连线
+     * 的三种颜色留出 ≥22° 余量——中继链橙红 ≈14°、本机电台黄 ≈54°、RF 直连
+     * 青蓝 ≈186°。
+     */
+    private static final float TRACK_BAND_A_START = 76f;
+    private static final float TRACK_BAND_A_LEN = 88f;
+    private static final float TRACK_BAND_B_START = 208f;
+    private static final float TRACK_BAND_B_LEN = 144f;
 
     private final MapView mapView;
     private final Context context;
@@ -783,45 +797,93 @@ public final class AprsIsMapDisplay {
     /**
      * 给站点分配轨迹颜色：呼号整串哈希 → 可用色域内取色（同一呼号每次同色）。
      *
-     * <p>可用色相两段：<b>76°–164°</b> 与 <b>208°–360°</b>。已用于路径连线的三种
-     * 颜色各让开 ±22°：中继链橙红 ≈14°、本机电台黄 ≈54°、RF 直连青蓝 ≈186°。
+     * <p>可用色相两段：<b>76°–164°</b> 与 <b>208°–352°</b>。已用于路径连线的三种
+     * 颜色各让开 ≥22°：中继链橙红 ≈14°、本机电台黄 ≈54°、RF 直连青蓝 ≈186°。
      * 饱和度 0.70–1.00 / 明度 0.80–1.00，保证压在浅色地图底上也看得清。</p>
      *
-     * <p>若与当前活跃轨迹的颜色色相差 <12° 或 RGB 距离 <60，换一个种子重抽，
-     * 避免两个站点的线看起来同色。</p>
+     * <p>与当前活跃轨迹的最小色相差不足 {@link #TRACK_MIN_HUE_SEP}（45°）时，
+     * 沿所在色带往前推一档再试，而不是重新随机抽——推一档是确定性的，多个站点
+     * 同时进来时颜色能稳定错开，72° 黄绿和 120° 纯绿这种「两种绿」不会再出现。</p>
      */
     private int trackColorFor(String key) {
-        for (int attempt = 0; attempt < 24; attempt++) {
-            Random rnd = new Random(hashSalt(key) + attempt * 7919L);
-            float hue = rnd.nextBoolean()
-                    ? 76f + rnd.nextFloat() * 88f        // 76..164
-                    : 208f + rnd.nextFloat() * 152f;     // 208..360
-            float sat = 0.70f + rnd.nextFloat() * 0.30f;
-            float val = 0.80f + rnd.nextFloat() * 0.20f;
+        Random rnd = new Random(hashSalt(key));
+        boolean bandA = rnd.nextBoolean();
+        float baseHue = bandA
+                ? TRACK_BAND_A_START + rnd.nextFloat() * TRACK_BAND_A_LEN
+                : TRACK_BAND_B_START + rnd.nextFloat() * TRACK_BAND_B_LEN;
+        float sat = 0.70f + rnd.nextFloat() * 0.30f;
+        float val = 0.80f + rnd.nextFloat() * 0.20f;
+
+        float bestHue = baseHue;
+        float bestGap = -1f;
+        for (int step = 0; step < 8; step++) {
+            float hue = shiftInBand(baseHue, bandA, step * TRACK_MIN_HUE_SEP);
             int color = hsvToArgb(hue, sat, val);
-            if (!trackColorClashes(color, hue)) {
+            float gap = minHueGap(hue);
+            if (gap >= TRACK_MIN_HUE_SEP && !rgbTooClose(color)) {
                 return color;
             }
+            if (gap > bestGap) {
+                bestGap = gap;
+                bestHue = hue;
+            }
         }
-        return hsvToArgb(120f, 0.85f, 0.95f);
+        // 站点太多、45° 一档分不过来时退到 15° 细扫，取最不容易混淆的那个。
+        for (int step = 1; step < 16; step++) {
+            float hue = shiftInBand(baseHue, bandA, step * 15f);
+            int color = hsvToArgb(hue, sat, val);
+            float gap = minHueGap(hue);
+            if (gap > bestGap && !rgbTooClose(color)) {
+                bestGap = gap;
+                bestHue = hue;
+            }
+        }
+        return hsvToArgb(bestHue, sat, val);
     }
 
-    private boolean trackColorClashes(int color, float hue) {
+    /**
+     * 在所属色带内沿色环推 {@code deltaDeg} 度（超出带宽就绕回带首）。
+     * 推的过程始终不出色带，所以永远不会撞上路径连线的那三种颜色。
+     */
+    private static float shiftInBand(float baseHue, boolean bandA, float deltaDeg) {
+        float len = bandA ? TRACK_BAND_A_LEN : TRACK_BAND_B_LEN;
+        float start = bandA ? TRACK_BAND_A_START : TRACK_BAND_B_START;
+        float rel = (baseHue - start + deltaDeg) % len;
+        if (rel < 0f) {
+            rel += len;
+        }
+        return start + rel;
+    }
+
+    /** 该色相与所有活跃轨迹颜色的最小色相差（度，环形）；没有轨迹时返回 360。 */
+    private float minHueGap(float hue) {
+        float min = 360f;
+        for (TrackState t : tracks.values()) {
+            if (t == null) {
+                continue;
+            }
+            float dh = Math.abs(hue - rgbToHue(t.color));
+            dh = Math.min(dh, 360f - dh);
+            if (dh < min) {
+                min = dh;
+            }
+        }
+        return min;
+    }
+
+    /** 与任一条活跃轨迹颜色的 RGB 欧氏距离小于 60 —— 明度差太小时用来兜底。 */
+    private boolean rgbTooClose(int color) {
         int r = (color >> 16) & 0xFF;
         int g = (color >> 8) & 0xFF;
         int b = color & 0xFF;
         for (TrackState t : tracks.values()) {
-            if (t == null || t.color == color) {
+            if (t == null) {
                 continue;
             }
-            float otherHue = rgbToHue(t.color);
-            float dh = Math.abs(hue - otherHue);
-            dh = Math.min(dh, 360f - dh);
             int dr = r - ((t.color >> 16) & 0xFF);
             int dg = g - ((t.color >> 8) & 0xFF);
             int db = b - (t.color & 0xFF);
-            double rgb = Math.sqrt(dr * dr + dg * dg + db * db);
-            if (dh < 12f || rgb < 60.0) {
+            if (Math.sqrt(dr * dr + dg * dg + db * db) < 60.0) {
                 return true;
             }
         }
