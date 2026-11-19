@@ -32,11 +32,17 @@ import com.atakmap.android.maps.DefaultMapGroup;
 import com.atakmap.android.maps.ILocation;
 import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapView;
+import com.atakmap.android.maps.Marker;
 import com.atakmap.android.overlay.MapOverlay;
 import com.atakmap.android.util.NotificationUtil;
+import com.atakmap.android.util.IconUtilities;
+import com.atakmap.coremap.maps.assets.Icon;
 import com.atakmap.coremap.maps.coords.GeoBounds;
 import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.coremap.maps.coords.MutableGeoBounds;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -67,14 +73,19 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     /** 响 5 次，间隔 1 秒。 */
     private static final int SOUND_REPEATS = 5;
     private static final long SOUND_GAP_MS = 1000L;
-    /** SOS 文本条目存活 15 分钟。 */
-    private static final long SOS_TTL_MS = 15 * 60 * 1000L;
+    /** 告警条目（左下提示 + 告警层图标）存活 10 分钟；地图上站点本身仍按原有的老化时间。 */
+    private static final long ALERT_TTL_MS = 10 * 60 * 1000L;
     private static final long PRUNE_INTERVAL_MS = 20 * 1000L;
+    /** 左下角最多同时显示几条（按时间保留最新的）。 */
+    private static final int STRIP_MAX_ROWS = 3;
     /** 第二行显示宽度（全角算 2）。 */
     private static final int SECOND_LINE_WIDTH = 20;
     private static final String[] SOS_KEYWORDS = {"SOS", "MAYDAY", "EMERGENCY", "HELP"};
     private static final int SOS_SCAN_CHARS = 10;
     private static final String CHAT_CONVERSATION = "APRS 紧急告警";
+    /** 地图上叠加的告警图标（独立 marker，不替换站点原有 APRS 符号）。 */
+    private static final String ALERT_MARKER_PREFIX = "aprsfeed-alert-";
+    private static final String ALERT_MARKER_TYPE = "aprsfeed-alert";
 
     public static final String IDENTIFIER = "APRSFeed.Emergency";
 
@@ -105,6 +116,11 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
     /** 地图显示对象（可为 null），用于查台站最后一次坐标。 */
     private volatile AprsIsMapDisplay mapDisplay;
+
+    /** 告警叠加图标：uid → Marker，只在该台站处于告警态且已有坐标时存在。 */
+    private final java.util.Map<String, Marker> alertMarkers = new java.util.HashMap<>();
+    /** 缓存的红底白字 SOS 位图（懒加载）。 */
+    private Icon sosBadgeIcon;
 
     public void setLogger(Logger l) {
         this.logger = l;
@@ -188,6 +204,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         }
         registered = false;
         entries.clear();
+        removeAllAlertMarkers();
         adapter = null;
         if (strip != null && strip.getParent() instanceof ViewGroup) {
             ui.post(new Runnable() {
@@ -206,6 +223,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         synchronized (entries) {
             entries.clear();
         }
+        removeAllAlertMarkers();
         notifyAdapter();
     }
 
@@ -362,24 +380,14 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         return new double[]{p[0], p[1], 1};
     }
 
-    /** SOS 15 分钟；Mic-E 跟随站点老化（默认 61 分钟）。 */
+    /** 告警条目（SOS 与 Mic-E 一致）存活 10 分钟；地图上的站点仍按各自的显示/老化时间。 */
     private void prune() {
         long now = System.currentTimeMillis();
-        int staleMinutes = 61;
-        try {
-            int m = AprsIsPrefs.getStaleMinutes(context);
-            if (m > 0) {
-                staleMinutes = m;
-            }
-        } catch (Throwable ignored) {
-        }
-        long staleMs = staleMinutes * 60L * 1000L;
         boolean changed = false;
         synchronized (entries) {
             for (int i = entries.size() - 1; i >= 0; i--) {
                 AlertEntry e = entries.get(i);
-                long ttl = e.kind == AlertEntry.KIND_SOS ? SOS_TTL_MS : staleMs;
-                if (now - e.lastSeen > ttl) {
+                if (now - e.lastSeen > ALERT_TTL_MS) {
                     entries.remove(i);
                     changed = true;
                 }
@@ -461,7 +469,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         }
     }
 
-    /** 按时间倒序重建左下角提示（每条两行，点击 = 居中 + 1 km）。 */
+    /** 按时间倒序重建左下角提示（每条两行，点击 = 居中 + 1 km）。最多只画最新 3 条。 */
     private void rebuildStrip() {
         ui.post(new Runnable() {
             @Override
@@ -469,6 +477,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 if (strip == null) {
                     ensureStrip();
                 }
+                // 地图上的告警图标与左下提示用同一份条目，先同步
+                syncAlertMarkers();
                 if (strip == null) {
                     // 挂载失败只记一次，绝不自旋重投（否则 UI 线程会被打满）
                     return;
@@ -485,11 +495,119 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                         return Long.compare(y.firstSeen, x.firstSeen);
                     }
                 });
+                int shown = 0;
                 for (AlertEntry e : copy) {
+                    if (shown >= STRIP_MAX_ROWS) {
+                        break;   // 条目仍留在告警列表里，只是左下角不再挤
+                    }
                     strip.addView(buildAlertRow(e));
+                    shown++;
                 }
             }
         });
+    }
+
+    /**
+     * 地图上的告警图标（方案 A：叠加，不改站点原有 marker）。
+     *
+     * <p>每个「处于告警态且有坐标」的条目对应一个独立 marker，uid 由告警类型 + 完整
+     * 呼号（含 SSID）组成；告警条目过期或被撤销时对应 marker 一并移除。只在 UI 线程调用。</p>
+     */
+    private void syncAlertMarkers() {
+        if (mapView == null) {
+            return;
+        }
+        List<AlertEntry> copy;
+        synchronized (entries) {
+            copy = new ArrayList<>(entries);
+        }
+        java.util.Set<String> want = new java.util.HashSet<>();
+        for (AlertEntry e : copy) {
+            if (!e.hasPos || Double.isNaN(e.lat) || Double.isNaN(e.lon)
+                    || (e.lat == 0 && e.lon == 0)) {
+                continue;
+            }
+            String uid = alertMarkerUid(e);
+            want.add(uid);
+            GeoPoint p = new GeoPoint(e.lat, e.lon);
+            Marker m = alertMarkers.get(uid);
+            if (m == null) {
+                try {
+                    m = new Marker(p, uid);
+                    m.setType(ALERT_MARKER_TYPE);
+                    m.setTitle(e.call);
+                    m.setMetaString("callsign", e.call);
+                    m.setMetaBoolean("editable", false);
+                    m.setMetaBoolean("movable", false);
+                    m.setTextColor(0xFFFF3B30);
+                    Icon ic = sosIcon();
+                    if (ic != null) {
+                        m.setIcon(ic);
+                    }
+                    mapView.getRootGroup().addItem(m);
+                    alertMarkers.put(uid, m);
+                    Log.i(TAG, "alert marker added " + uid);
+                } catch (Throwable t) {
+                    Log.w(TAG, "alert marker add failed: " + t.getMessage());
+                }
+            } else {
+                m.setPoint(p);
+                m.setTitle(e.call);
+            }
+        }
+        // 清理已经不再告警的条目
+        java.util.Iterator<java.util.Map.Entry<String, Marker>> it =
+                alertMarkers.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<String, Marker> en = it.next();
+            if (want.contains(en.getKey())) {
+                continue;
+            }
+            try {
+                en.getValue().removeFromGroup();
+            } catch (Throwable t) {
+                Log.w(TAG, "alert marker remove failed: " + t.getMessage());
+            }
+            it.remove();
+        }
+    }
+
+    private String alertMarkerUid(AlertEntry e) {
+        return ALERT_MARKER_PREFIX
+                + (e.kind == AlertEntry.KIND_SOS ? "sos-" : "mice-") + e.call;
+    }
+
+    private void removeAllAlertMarkers() {
+        for (Marker m : alertMarkers.values()) {
+            try {
+                m.removeFromGroup();
+            } catch (Throwable ignored) {
+            }
+        }
+        alertMarkers.clear();
+    }
+
+    /** 插件自带的红底白字 SOS 图标；只编码一次。 */
+    private Icon sosIcon() {
+        if (sosBadgeIcon != null) {
+            return sosBadgeIcon;
+        }
+        try {
+            Bitmap bmp = BitmapFactory.decodeResource(context.getResources(),
+                    R.drawable.ic_sos_badge);
+            if (bmp == null) {
+                return null;
+            }
+            String encoded = IconUtilities.encodeBitmap(bmp);
+            if (encoded == null || encoded.isEmpty()) {
+                return null;
+            }
+            sosBadgeIcon = new Icon.Builder().setImageUri(0, encoded).build();
+            return sosBadgeIcon;
+        } catch (Throwable t) {
+            Log.w(TAG, "sos icon failed: " + t.getMessage());
+            return null;
+        }
     }
 
     private TextView buildAlertRow(final AlertEntry e) {
@@ -683,8 +801,21 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             b.putLong("sentTime", System.currentTimeMillis());
             b.putLong("readTime", 0L);
             b.putString("status", "NONE");
-            db.addChat(b);
-            Log.i(TAG, "chat injected: " + fromCall + " → " + CHAT_CONVERSATION);
+            b.putString("type", "GeoChat");
+            List<Long> ids = db.addChat(b);
+            Log.i(TAG, "chat injected: " + fromCall + " → " + CHAT_CONVERSATION
+                    + " ids=" + ids);
+            // 落库之后必须再发 ATAK 自己的「新消息」广播，否则已打开的会话不会刷新
+            // （ChatManagerMapComponent 的接收端读 id / groupId / conversationId 三个 extra，
+            //   自己去数据库取那一行，并更新未读数、弹提示）。
+            if (ids != null && !ids.isEmpty()) {
+                android.content.Intent it = new android.content.Intent(
+                        "com.atakmap.android.chat.NEW_CHAT_MESSAGE");
+                it.putExtra("id", ids.get(0));
+                it.putExtra("groupId", 0L);
+                it.putExtra("conversationId", CHAT_CONVERSATION);
+                context.sendBroadcast(it);
+            }
         } catch (Throwable t) {
             Log.w(TAG, "chat inject failed: " + t.getMessage());
         }
