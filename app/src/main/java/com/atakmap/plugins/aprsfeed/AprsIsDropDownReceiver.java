@@ -408,7 +408,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         // 地图图标 / 消息窗口推送：出问题时可以单独关掉，便于定位是哪一段引起闪退
         CheckBox mapIconBox = new CheckBox(pluginContext);
-        mapIconBox.setText("地图叠加告警图标（红底白 SOS）");
+        mapIconBox.setText("地图叠加告警图标（ATAK 警告图标）");
         mapIconBox.setTextColor(0xFFCCCCCC);
         mapIconBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         mapIconBox.setPadding(0, dp(2), 0, dp(2));

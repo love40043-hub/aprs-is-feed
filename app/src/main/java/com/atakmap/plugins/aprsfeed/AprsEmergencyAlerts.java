@@ -43,6 +43,8 @@ import com.atakmap.coremap.maps.coords.MutableGeoBounds;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.os.Environment;
+import java.io.File;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -88,6 +90,17 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private static final String ALERT_MARKER_TYPE = "aprsfeed-alert";
     /** 告警图标所在的地图子分组名。 */
     private static final String ALERT_GROUP_NAME = "APRS 紧急告警";
+    /** ATAK 自带 Google 图标集的 uid（里面就有红色警告三角）。 */
+    private static final String GOOGLE_ICONSET_UID = "f7f71666-8b28-4b57-9fbb-e38e61d33b79";
+    /** 优先尝试的警告类图标文件名。 */
+    private static final String[] ALERT_ICON_FILES = {
+            "warning.png", "alert.png", "caution.png", "attention.png",
+            "hazard.png", "danger.png", "emergency.png", "exclamation.png",
+            "problem.png", "urgent.png"
+    };
+    private static final java.util.regex.Pattern ALERT_ICON_PATTERN =
+            java.util.regex.Pattern.compile(
+                    "(warning|alert|caution|attention|hazard|danger|emergency|exclam|urgent)");
 
     public static final String IDENTIFIER = "APRSFeed.Emergency";
 
@@ -125,6 +138,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private Icon sosBadgeIcon;
     /** 告警图标所在的子分组（懒建）。 */
     private MapGroup alertGroup;
+    /** 从 ATAK 图标集里取到的警告位图（只解析一次；null 表示没找到）。 */
+    private Bitmap alertBadge;
+    private boolean alertBadgeLoaded;
     /** 地图上是否叠加告警图标（设置项，默认开）。关掉后不再往地图里加 marker。 */
     private volatile boolean mapIconEnabled = true;
     /** 是否把告警投到 ATAK 消息窗口（设置项，默认开）。 */
@@ -658,15 +674,15 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         alertMarkers.clear();
     }
 
-    /** 插件自带的红底白字 SOS 图标；只编码一次。尺寸显式给出，避免 0×0 触发原生断言。 */
+    /** 告警图标：直接取 ATAK 自带图标集里的警告符号（红色警告三角），不再自造位图。 */
     private Icon sosIcon() {
         if (sosBadgeIcon != null) {
             return sosBadgeIcon;
         }
         try {
-            Bitmap bmp = BitmapFactory.decodeResource(context.getResources(),
-                    R.drawable.ic_sos_badge);
+            Bitmap bmp = alertBadgeBitmap();
             if (bmp == null) {
+                Log.w(TAG, "alert icon not found in atak iconsets");
                 return null;
             }
             int w = bmp.getWidth();
@@ -684,8 +700,124 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     .build();
             return sosBadgeIcon;
         } catch (Throwable t) {
-            Log.w(TAG, "sos icon failed: " + t.getMessage());
+            Log.w(TAG, "alert icon failed: " + t.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * 从 ATAK 图标集目录里挑一张警告用图标。
+     *
+     * <p>ATAK 自带的图标集都摊在 {@code /sdcard/atak/tools/iconset/<图标集uid>/<分组>/<文件>.png}。
+     * 优先用 Google 图标集（uid 固定）里的红色警告三角，找不到再按文件名全盘搜一遍，
+     * 名字命中 warning / alert / caution / attention / hazard 之类即可。</p>
+     */
+    private Bitmap alertBadgeBitmap() {
+        if (alertBadgeLoaded) {
+            return alertBadge;
+        }
+        alertBadgeLoaded = true;
+        try {
+            File found = findAlertIconFile();
+            if (found == null) {
+                return null;
+            }
+            Bitmap bmp = BitmapFactory.decodeFile(found.getAbsolutePath());
+            if (bmp == null) {
+                Log.w(TAG, "alert icon decode failed: " + found.getAbsolutePath());
+                return null;
+            }
+            alertBadge = bmp;
+            Log.i(TAG, "alert icon: " + found.getAbsolutePath()
+                    + " (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
+            return bmp;
+        } catch (Throwable t) {
+            Log.w(TAG, "alert icon resolve failed: " + t.getMessage());
+            return null;
+        }
+    }
+
+    private File findAlertIconFile() {
+        File root = new File(Environment.getExternalStorageDirectory(),
+                "atak/tools/iconset");
+        if (!root.isDirectory()) {
+            Log.w(TAG, "iconset dir missing: " + root.getAbsolutePath());
+            return null;
+        }
+        // 1) Google 图标集里的候选文件名（红色警告三角就在这一套里）
+        File google = new File(root, GOOGLE_ICONSET_UID);
+        for (String name : ALERT_ICON_FILES) {
+            File f = findPngUnder(google, name, 3);
+            if (f != null) {
+                return f;
+            }
+        }
+        // 2) 任意图标集里按文件名命中
+        for (File set : listDirs(root)) {
+            for (String name : ALERT_ICON_FILES) {
+                File f = findPngUnder(set, name, 3);
+                if (f != null) {
+                    return f;
+                }
+            }
+        }
+        // 3) 兜底：递归找名字里带 warning/alert 的 png
+        File[] hits = findByPattern(root, 3);
+        return hits.length > 0 ? hits[0] : null;
+    }
+
+    private File[] listDirs(File dir) {
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            return new File[0];
+        }
+        java.util.List<File> out = new java.util.ArrayList<>();
+        for (File f : fs) {
+            if (f.isDirectory()) {
+                out.add(f);
+            }
+        }
+        return out.toArray(new File[0]);
+    }
+
+    private File findPngUnder(File dir, String name, int depth) {
+        if (dir == null || depth < 0) {
+            return null;
+        }
+        File direct = new File(dir, name);
+        if (direct.isFile()) {
+            return direct;
+        }
+        File[] sub = listDirs(dir);
+        for (File d : sub) {
+            File f = findPngUnder(d, name, depth - 1);
+            if (f != null) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    private File[] findByPattern(File dir, int depth) {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        collectByPattern(dir, depth, out);
+        return out.toArray(new File[0]);
+    }
+
+    private void collectByPattern(File dir, int depth, java.util.List<File> out) {
+        if (dir == null || depth < 0) {
+            return;
+        }
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            return;
+        }
+        for (File f : fs) {
+            if (f.isDirectory()) {
+                collectByPattern(f, depth - 1, out);
+            } else if (ALERT_ICON_PATTERN.matcher(f.getName().toLowerCase(Locale.US)).find()) {
+                out.add(f);
+            }
         }
     }
 
