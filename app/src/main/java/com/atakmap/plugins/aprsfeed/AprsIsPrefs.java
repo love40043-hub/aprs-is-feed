@@ -604,7 +604,7 @@ public final class AprsIsPrefs {
      */
     private static volatile String radioSelfCall = "";
 
-    /** 记录电台自有 APRS 呼号（含 SSID，如 {@code BG6KYT-1}）；空串表示未知。 */
+    /** 记录电台自有 APRS 呼号（含 SSID，如 {@code ABC-1}）；空串表示未知。 */
     public static void setRadioSelfCall(String call) {
         radioSelfCall = call != null ? call.trim().toUpperCase(Locale.US) : "";
     }

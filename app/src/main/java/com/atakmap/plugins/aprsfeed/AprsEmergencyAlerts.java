@@ -675,7 +675,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         boolean wantSound = audible && AprsIsPrefs.getAlertSound(context);
         boolean wantVibrate = audible && AprsIsPrefs.getAlertVibrate(context);
         long now = System.currentTimeMillis();
-        // 节流按呼号各自计算：BG6KYT-1 与 BG6KYT-7 先后报警都该响，
+        // 节流按呼号各自计算：ABC-1 与 ABC-7 先后报警都该响，
         // 同一个呼号在 3 分钟内重复上报才只响一次。
         String key = fromCall == null ? "" : fromCall.trim().toUpperCase(Locale.US);
         boolean due = false;

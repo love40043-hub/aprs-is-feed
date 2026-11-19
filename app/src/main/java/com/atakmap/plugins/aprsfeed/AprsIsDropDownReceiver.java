@@ -1155,7 +1155,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
     /**
      * StatusListener for the radio's own APRS callsign read back from the BSS
-     * settings frame ({@code aprsCallsign-SSID}, e.g. {@code BG6KYT-1}).
+     * settings frame ({@code aprsCallsign-SSID}, e.g. {@code ABC-1}).
      * 空串 = 读不到（老固件不支持命令 33 / 未连电台）。
      */
     public void onRadioCallStatus(String call) {

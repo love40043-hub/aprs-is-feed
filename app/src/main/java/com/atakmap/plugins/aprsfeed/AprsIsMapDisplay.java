@@ -138,8 +138,8 @@ public final class AprsIsMapDisplay {
     /** 每源台站一条"当前路径"连线：key = 源呼号（大写）。 */
     private final Map<String, LinkState> links = new ConcurrentHashMap<>();
     /**
-     * 每站点一条轨迹：key = 呼号整串（大写，含 SSID）。{@code BG6KYT-1} 与
-     * {@code BG6KYT-7} 是两个站点，两条轨迹、两个颜色。
+     * 每站点一条轨迹：key = 呼号整串（大写，含 SSID）。{@code ABC-1} 与
+     * {@code ABC-7} 是两个站点，两条轨迹、两个颜色。
      */
     private final Map<String, TrackState> tracks = new ConcurrentHashMap<>();
     /** 轨迹落盘用的单线程（写盘绝不能在 UI 线程做，也不能挡住绘图）。 */
@@ -331,7 +331,7 @@ public final class AprsIsMapDisplay {
      * 该呼号在地图上最后一次的坐标（{lat, lon}），没有画过就返回 null。
      * 给告警用：文本消息本身不带坐标时，用它在地图上已有的最后一个位置来居中和放大。
      *
-     * <p>严格按「完整呼号」匹配（含 SSID，如 {@code BG6KYT-1} 不会匹配 {@code BG6KYT-7}），
+     * <p>严格按「完整呼号」匹配（含 SSID，如 {@code ABC-1} 不会匹配 {@code ABC-7}），
      * 不做基呼号模糊匹配。</p>
      */
     public double[] lastPosition(String call) {
@@ -349,15 +349,15 @@ public final class AprsIsMapDisplay {
      * <ol>
      *   <li><b>电台 BSS 设置读回的自有呼号</b>（{@code RadioChannelReader} 连接后用
      *       READ_BSS_SETTINGS 读出 {@code aprsCallsign}+{@code aprsSsid}，如
-     *       {@code BG6KYT-1}）。这是电台自己发射信标时用的身份，判据最硬——它跟插件里
+     *       {@code ABC-1}）。这是电台自己发射信标时用的身份，判据最硬——它跟插件里
      *       登录的呼号可以不同，也不受「同基号别的 SSID 在别处活动」干扰。</li>
      *   <li>读不到（老固件不支持该命令 / 未连蓝牙电台）时，回落插件里登录的呼号，
      *       同样是<b>整串精确相等</b>比对（连 SSID 一起比）。</li>
      * </ol>
      *
-     * <p>所以 {@code BG6KYT} 与 {@code BG6KYT-1} 是两个不同台站：登录呼号写
-     * {@code BG6KYT}、电台报 {@code BG6KYT-1} 时，只有第一条判据（从电台读回的
-     * {@code BG6KYT-1}）会命中，才会变黄。
+     * <p>所以 {@code ABC} 与 {@code ABC-1} 是两个不同台站：登录呼号写
+     * {@code ABC}、电台报 {@code ABC-1} 时，只有第一条判据（从电台读回的
+     * {@code ABC-1}）会命中，才会变黄。
      */
     private boolean isSelfRadioCall(String call) {
         if (call == null || call.trim().isEmpty()) {

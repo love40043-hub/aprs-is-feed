@@ -63,7 +63,7 @@ public final class RadioChannelReader {
      *   <li>整帧 7（此处 2）的高 4 位 = APRS SSID；</li>
      *   <li>整帧 45（此处 40）起 6 字节 UTF-8 = 电台自己的 APRS 呼号（不含 SSID）。</li>
      * </ul>
-     * 呼号字段只有 6 字节，所以基呼号最多 6 个字符（如 BG6KYT），SSID 单独存在。
+     * 呼号字段只有 6 字节，所以基呼号最多 6 个字符（如 ABC），SSID 单独存在。
      */
     private static final int BSS_OFF_SSID = 2;
     private static final int BSS_OFF_CALLSIGN = 40;
@@ -109,7 +109,7 @@ public final class RadioChannelReader {
     }
 
     /**
-     * 电台自有 APRS 呼号回调：连接后从 BSS 设置帧读回（含 SSID，如 {@code BG6KYT-1}），
+     * 电台自有 APRS 呼号回调：连接后从 BSS 设置帧读回（含 SSID，如 {@code ABC-1}），
      * 电台侧改动（BSS 设置变更通知）后重读时也会触发。
      */
     public interface CallsignListener {
