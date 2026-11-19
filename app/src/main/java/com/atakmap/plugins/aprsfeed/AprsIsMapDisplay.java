@@ -272,7 +272,7 @@ public final class AprsIsMapDisplay {
         stations.put(uid, state);
         byCallUpper.put(callUpper, state);
         final GeoPoint gp = new GeoPoint(pos.latitude, pos.longitude);
-        final String comment = pos.comment != null ? pos.comment : "";
+        final String comment = pos.comment != null ? AprsText.decode(pos.comment) : "";
         final String path = pos.path != null ? pos.path : "";
         final boolean drawLink = fromRf && AprsIsPrefs.getPathLinkEnabled(context);
         // 本机电台自己发的信标，如果路径里带了「已转发」的中继（带 *），说明这是同一个

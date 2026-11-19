@@ -64,7 +64,7 @@ public final class AprsIsManager {
         @Override
         public void onMessage(String fromCall, String toCall, String text) {
             if (alerts != null) {
-                alerts.onMessage(fromCall, toCall, text);
+                alerts.onMessage(fromCall, toCall, AprsText.decode(text));
             }
         }
 
@@ -117,7 +117,7 @@ public final class AprsIsManager {
         @Override
         public void onMessage(String fromCall, String toCall, String text) {
             if (alerts != null) {
-                alerts.onMessage(fromCall, toCall, text);
+                alerts.onMessage(fromCall, toCall, AprsText.decode(text));
             }
         }
 
@@ -1359,6 +1359,8 @@ public final class AprsIsManager {
         if (message == null) {
             return;
         }
+        // 原始报文按字节透传成 Latin-1，含中文时在这里统一还原（纯 ASCII / 已是中文的原样返回）
+        message = AprsText.decode(message);
         String ts = new java.text.SimpleDateFormat("HH:mm:ss",
                 java.util.Locale.US).format(new java.util.Date());
         String line = (colorTag == '\0' ? "" : String.valueOf(colorTag)) + ts + " " + message;
