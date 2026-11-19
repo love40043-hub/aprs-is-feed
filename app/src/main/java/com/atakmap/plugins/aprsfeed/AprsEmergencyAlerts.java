@@ -114,7 +114,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private boolean registered;
     private MediaPlayer player;
     private int remainingBeeps;
-    private long nextSoundAllowedMs;
+    /** 每个呼号各自的上一次响铃时间：不同呼号互不影响，同一呼号 3 分钟内不重复响。 */
+    private final java.util.Map<String, Long> lastBeepByCall = new java.util.HashMap<>();
     /** 屏幕左下角自绘提示层（不依赖 ATAK 告警列表渲染）。 */
     private LinearLayout strip;
 
@@ -446,6 +447,15 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         if (changed) {
             notifyAdapter();
         }
+        synchronized (lastBeepByCall) {
+            java.util.Iterator<java.util.Map.Entry<String, Long>> it =
+                    lastBeepByCall.entrySet().iterator();
+            while (it.hasNext()) {
+                if (now - it.next().getValue() > ALERT_TTL_MS) {
+                    it.remove();
+                }
+            }
+        }
     }
 
     private void notifyAdapter() {
@@ -740,72 +750,52 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private File findAlertIconFile() {
         File root = new File(Environment.getExternalStorageDirectory(),
                 "atak/tools/iconset");
+        // 先把图标集目录的真实现状落盘：找不到图标时，用户把这份 txt 发回来就能
+        // 直接硬编码确切的文件名，不必再猜。
+        int hit = dumpIconsetInventory(root);
         if (!root.isDirectory()) {
             Log.w(TAG, "iconset dir missing: " + root.getAbsolutePath());
             return null;
         }
-        // 1) Google 图标集里的候选文件名（红色警告三角就在这一套里）
-        File google = new File(root, GOOGLE_ICONSET_UID);
+        // 一次遍历把三层以内的 png 全收进来，再按优先级挑：
+        // ① 任意图标集里名字完全等于候选名的（优先 Google 图标集）
+        // ② 名字里带 warning/alert/caution 之类关键词的
+        java.util.List<File> all = new java.util.ArrayList<>();
+        collectPng(root, 3, all);
         for (String name : ALERT_ICON_FILES) {
-            File f = findPngUnder(google, name, 3);
-            if (f != null) {
+            File g = pickByName(all, name, GOOGLE_ICONSET_UID);
+            if (g != null) {
+                return g;
+            }
+            File any = pickByName(all, name, null);
+            if (any != null) {
+                return any;
+            }
+        }
+        for (File f : all) {
+            if (ALERT_ICON_PATTERN.matcher(f.getName().toLowerCase(Locale.US)).find()) {
                 return f;
             }
         }
-        // 2) 任意图标集里按文件名命中
-        for (File set : listDirs(root)) {
-            for (String name : ALERT_ICON_FILES) {
-                File f = findPngUnder(set, name, 3);
-                if (f != null) {
-                    return f;
-                }
-            }
-        }
-        // 3) 兜底：递归找名字里带 warning/alert 的 png
-        File[] hits = findByPattern(root, 3);
-        return hits.length > 0 ? hits[0] : null;
+        Log.w(TAG, "iconset scanned " + all.size() + " png, no warning icon (dump " + hit + " lines)");
+        return null;
     }
 
-    private File[] listDirs(File dir) {
-        File[] fs = dir.listFiles();
-        if (fs == null) {
-            return new File[0];
-        }
-        java.util.List<File> out = new java.util.ArrayList<>();
-        for (File f : fs) {
-            if (f.isDirectory()) {
-                out.add(f);
+    /** 在已收集的文件里找名字完全等于 name 的；preferUid 不为空时只在那个图标集里找。 */
+    private File pickByName(java.util.List<File> all, String name, String preferUid) {
+        for (File f : all) {
+            if (!name.equalsIgnoreCase(f.getName())) {
+                continue;
             }
-        }
-        return out.toArray(new File[0]);
-    }
-
-    private File findPngUnder(File dir, String name, int depth) {
-        if (dir == null || depth < 0) {
-            return null;
-        }
-        File direct = new File(dir, name);
-        if (direct.isFile()) {
-            return direct;
-        }
-        File[] sub = listDirs(dir);
-        for (File d : sub) {
-            File f = findPngUnder(d, name, depth - 1);
-            if (f != null) {
+            if (preferUid == null || f.getAbsolutePath().contains(preferUid)) {
                 return f;
             }
         }
         return null;
     }
 
-    private File[] findByPattern(File dir, int depth) {
-        java.util.List<File> out = new java.util.ArrayList<>();
-        collectByPattern(dir, depth, out);
-        return out.toArray(new File[0]);
-    }
-
-    private void collectByPattern(File dir, int depth, java.util.List<File> out) {
-        if (dir == null || depth < 0) {
+    private void collectPng(File dir, int depth, java.util.List<File> out) {
+        if (dir == null || depth < 0 || out.size() >= 3000) {
             return;
         }
         File[] fs = dir.listFiles();
@@ -814,10 +804,58 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         }
         for (File f : fs) {
             if (f.isDirectory()) {
-                collectByPattern(f, depth - 1, out);
-            } else if (ALERT_ICON_PATTERN.matcher(f.getName().toLowerCase(Locale.US)).find()) {
+                collectPng(f, depth - 1, out);
+            } else if (f.getName().toLowerCase(Locale.US).endsWith(".png")) {
                 out.add(f);
             }
+        }
+    }
+
+    /**
+     * 把图标集目录的真实现状写到 {@code /sdcard/atak/aprsfeed-iconset.txt}，返回写出的行数。
+     *
+     * <p>ATAK 的图标集文件名叫什么，公开资料里查不到（图标集不打在 main.jar 里），只能
+     * 靠设备自己报。这份清单里就是设备上真实存在的 png 路径，拿回来即可硬编码。</p>
+     */
+    private int dumpIconsetInventory(File root) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("root=").append(root.getAbsolutePath()).append('\n');
+            sb.append("exists=").append(root.exists())
+                    .append(" isDir=").append(root.isDirectory()).append('\n');
+            String[] top = root.list();
+            sb.append("topEntries=").append(top == null ? "null(无读取权限)" : top.length)
+                    .append('\n');
+            java.util.List<File> all = new java.util.ArrayList<>();
+            collectPng(root, 3, all);
+            sb.append("pngCount=").append(all.size()).append('\n');
+            int limit = Math.min(all.size(), 600);
+            for (int i = 0; i < limit; i++) {
+                File f = all.get(i);
+                String p = f.getAbsolutePath();
+                if (p.startsWith(root.getAbsolutePath())) {
+                    p = p.substring(root.getAbsolutePath().length() + 1);
+                }
+                sb.append("png ").append(p).append('\n');
+            }
+            File out = new File(Environment.getExternalStorageDirectory(),
+                    "atak/aprsfeed-iconset.txt");
+            File dir = out.getParentFile();
+            if (dir != null && !dir.exists()) {
+                dir.mkdirs();
+            }
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+            try {
+                fos.write(sb.toString().getBytes("UTF-8"));
+            } finally {
+                fos.close();
+            }
+            Log.i(TAG, "iconset inventory -> " + out.getAbsolutePath()
+                    + " (png=" + all.size() + ")");
+            return limit;
+        } catch (Throwable t) {
+            Log.w(TAG, "iconset inventory failed: " + t.getMessage());
+            return 0;
         }
     }
 
@@ -903,9 +941,21 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         boolean wantSound = audible && AprsIsPrefs.getAlertSound(context);
         boolean wantVibrate = audible && AprsIsPrefs.getAlertVibrate(context);
         long now = System.currentTimeMillis();
-        if (audible && now >= e.nextBeepAt && now >= nextSoundAllowedMs) {
+        // 节流按呼号各自计算：BG6KYT-1 与 BG6KYT-7 先后报警都该响，
+        // 同一个呼号在 3 分钟内重复上报才只响一次。
+        String key = fromCall == null ? "" : fromCall.trim().toUpperCase(Locale.US);
+        boolean due = false;
+        synchronized (lastBeepByCall) {
+            Long last = lastBeepByCall.get(key);
+            if (last == null || now - last >= REPEAT_MS) {
+                due = true;
+                if (audible) {
+                    lastBeepByCall.put(key, now);
+                }
+            }
+        }
+        if (audible && due) {
             e.nextBeepAt = now + REPEAT_MS;
-            nextSoundAllowedMs = now + REPEAT_MS;
             if (wantSound) {
                 remainingBeeps = SOUND_REPEATS;
                 ui.removeCallbacks(beepTask);
@@ -914,6 +964,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             if (wantVibrate) {
                 vibrate();
             }
+            Log.i(TAG, "alert beep " + key + " sound=" + wantSound + " vibrate=" + wantVibrate);
         }
         // 息屏可见的系统通知；声音走插件自己的通道，通知本身无声（避免双响）。
         postNotification(title, notifyBody);
