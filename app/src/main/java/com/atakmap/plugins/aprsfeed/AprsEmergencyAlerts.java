@@ -1,8 +1,8 @@
 package com.atakmap.plugins.aprsfeed;
 
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Color;
+import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -23,6 +23,8 @@ import android.os.Vibrator;
 import android.util.Log;
 import android.widget.BaseAdapter;
 
+import com.atakmap.android.chat.ChatDatabase;
+import com.atakmap.android.contact.GroupContact;
 import com.atakmap.android.hierarchy.HierarchyListItem;
 import com.atakmap.android.hierarchy.action.Action;
 import com.atakmap.android.hierarchy.action.GoTo;
@@ -407,7 +409,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.START);
             flp.leftMargin = dp(6);
-            flp.bottomMargin = dp(96);
+            flp.bottomMargin = dp(50);
             lp = flp;
         } else {
             lp = new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -461,10 +463,10 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         int color = emergency ? 0xFFFF3B30 : 0xFFFFA726;
         tv.setText(displayLines(e));
         tv.setTextColor(color);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(4), dp(2), dp(6), dp(2));
-        tv.setBackgroundColor(0x66000000);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTypeface(android.graphics.Typeface.DEFAULT);
+        tv.setPadding(dp(4), dp(1), dp(6), dp(1));
+        tv.setBackgroundColor(0x55000000);
         tv.setClickable(true);
         tv.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -622,19 +624,32 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         }
     }
 
-    /** 完整原文投到 ATAK 消息窗口的「APRS 紧急告警」会话。 */
+    /**
+     * 完整原文投到 ATAK 消息窗口的「APRS 紧急告警」会话。
+     *
+     * <p>走 ATAK 自己的聊天库（{@code ChatDatabase}）：新增 Groups 行让会话出现在
+     * 聊天列表，addChat 落库后 ATAK 会回调 {@code onConversationChanged}，
+     * 已打开的会话当即刷新。之前用 NEW_CHAT_MESSAGE 广播不生效，
+     * 是因为该广播只认 {@code Intent.getBundleExtra("chat_bundle")}，
+     * 直接 putExtra 的字段会被整个丢掉。</p>
+     */
     private void injectChat(String fromCall, String body) {
         try {
-            Intent i = new Intent("com.atakmap.android.chat.NEW_CHAT_MESSAGE");
-            i.putExtra("id", UUID.randomUUID().toString());
-            i.putExtra("conversationId", CHAT_CONVERSATION);
-            i.putExtra("groupId", CHAT_CONVERSATION);
-            i.putExtra("message", fromCall + ": " + body);
-            String self = mapView.getSelfMarker() != null
-                    ? mapView.getSelfMarker().getUID() : "";
-            i.putExtra("senderUid", self);
-            i.putExtra("enableToast", false);
-            com.atakmap.android.ipc.AtakBroadcast.getInstance().sendBroadcast(i);
+            ChatDatabase db = ChatDatabase.getInstance(context);
+            GroupContact group = new GroupContact(CHAT_CONVERSATION, CHAT_CONVERSATION);
+            db.addGroup(group, true);
+            Bundle b = new Bundle();
+            b.putString("conversationId", CHAT_CONVERSATION);
+            b.putString("conversationName", CHAT_CONVERSATION);
+            b.putString("messageId", UUID.randomUUID().toString());
+            b.putString("message", fromCall + ": " + body);
+            b.putString("senderCallsign", fromCall);
+            b.putString("senderUid", fromCall);
+            b.putLong("sentTime", System.currentTimeMillis());
+            b.putLong("readTime", 0L);
+            b.putString("status", "NONE");
+            db.addChat(b);
+            Log.i(TAG, "chat injected: " + fromCall + " → " + CHAT_CONVERSATION);
         } catch (Throwable t) {
             Log.w(TAG, "chat inject failed: " + t.getMessage());
         }
