@@ -335,9 +335,33 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 (b, c) -> AprsIsPrefs.setAlertVibrate(ctx, c)), matchWrap());
 
         Spinner toneSpinner = new Spinner(pluginContext);
-        ArrayAdapter<String> toneAdapter = new ArrayAdapter<>(pluginContext,
-                android.R.layout.simple_spinner_item,
-                new String[]{"内置双音", "内置脉冲", "系统提示音"});
+        toneSpinner.setBackgroundColor(0xFF37474F);
+        final String[] toneLabels = new String[]{"内置双音", "内置脉冲", "系统提示音"};
+        ArrayAdapter<String> toneAdapter = new ArrayAdapter<String>(pluginContext,
+                android.R.layout.simple_spinner_item, toneLabels) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                View v = super.getView(position, convertView, parent);
+                if (v instanceof TextView) {
+                    ((TextView) v).setTextColor(0xFFECEFF1);
+                    ((TextView) v).setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                }
+                v.setBackgroundColor(0xFF37474F);
+                return v;
+            }
+
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                View v = super.getDropDownView(position, convertView, parent);
+                if (v instanceof TextView) {
+                    ((TextView) v).setTextColor(0xFFECEFF1);
+                    ((TextView) v).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                    v.setPadding(dp(10), dp(8), dp(10), dp(8));
+                }
+                v.setBackgroundColor(0xFF37474F);
+                return v;
+            }
+        };
         toneAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         toneSpinner.setAdapter(toneAdapter);
         String tone = AprsIsPrefs.getAlertTone(ctx);

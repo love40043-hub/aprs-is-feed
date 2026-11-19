@@ -3,6 +3,14 @@ package com.atakmap.plugins.aprsfeed;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.media.Ringtone;
@@ -79,6 +87,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private MediaPlayer player;
     private int remainingBeeps;
     private long nextSoundAllowedMs;
+    /** 屏幕左下角自绘提示层（不依赖 ATAK 告警列表渲染）。 */
+    private LinearLayout strip;
 
     /** LOG 输出回调：true = 紧急（红），false = 优先（橙）。 */
     public interface Logger {
@@ -127,13 +137,28 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         if (registered || mapView == null) {
             return;
         }
-        try {
-            mapView.getMapOverlayManager().addAlertsOverlay(this);
-            registered = true;
-            ui.postDelayed(pruneTask, PRUNE_INTERVAL_MS);
-        } catch (Throwable t) {
-            Log.w(TAG, "addAlertsOverlay failed: " + t.getMessage());
+        // Overlay 必须在 UI 线程注册，否则 ATAK 的告警列表不会刷新
+        final Runnable doRegister = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean ok = mapView.getMapOverlayManager().addAlertsOverlay(
+                            AprsEmergencyAlerts.this);
+                    Log.i(TAG, "addAlertsOverlay -> " + ok);
+                } catch (Throwable t) {
+                    Log.w(TAG, "addAlertsOverlay failed: " + t.getMessage());
+                }
+                registered = true;
+                ensureStrip();
+                rebuildStrip();
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            doRegister.run();
+        } else {
+            ui.post(doRegister);
         }
+        ui.postDelayed(pruneTask, PRUNE_INTERVAL_MS);
     }
 
     public void dispose() {
@@ -150,6 +175,17 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         registered = false;
         entries.clear();
         adapter = null;
+        if (strip != null && strip.getParent() instanceof ViewGroup) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        ((ViewGroup) strip.getParent()).removeView(strip);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        }
     }
 
     public void clearAll() {
@@ -315,7 +351,138 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 }
             });
         }
+        rebuildStrip();
     }
+
+    // ------------------------------------------------------------------
+    // 屏幕左下角红色文字层（ATAK 告警列表之外的自绘层，保证一定可见）
+    // ------------------------------------------------------------------
+
+    private void ensureStrip() {
+        if (strip != null || mapView == null) {
+            return;
+        }
+        View parentView = (View) mapView.getParent();
+        if (!(parentView instanceof ViewGroup)) {
+            parentView = mapView.getRootView();
+        }
+        if (!(parentView instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup parent = (ViewGroup) parentView;
+        LinearLayout ll = new LinearLayout(context);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        ll.setClickable(false);
+        ViewGroup.LayoutParams lp;
+        if (parent instanceof FrameLayout) {
+            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.START);
+            flp.leftMargin = dp(6);
+            flp.bottomMargin = dp(96);
+            lp = flp;
+        } else {
+            lp = new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        try {
+            parent.addView(ll, lp);
+            ll.bringToFront();
+            strip = ll;
+        } catch (Throwable t) {
+            Log.w(TAG, "strip attach failed: " + t.getMessage());
+        }
+    }
+
+    /** 按时间倒序重建左下角提示（每条两行，点击 = 居中 + 1 km）。 */
+    private void rebuildStrip() {
+        final LinearLayout stripRef = strip;
+        if (stripRef == null) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    ensureStrip();
+                    rebuildStrip();
+                }
+            });
+            return;
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                stripRef.removeAllViews();
+                List<AlertEntry> copy;
+                synchronized (entries) {
+                    copy = new ArrayList<>(entries);
+                }
+                // 时间倒序（新的在上）
+                java.util.Collections.sort(copy, new java.util.Comparator<AlertEntry>() {
+                    @Override
+                    public int compare(AlertEntry x, AlertEntry y) {
+                        return Long.compare(y.firstSeen, x.firstSeen);
+                    }
+                });
+                for (AlertEntry e : copy) {
+                    stripRef.addView(buildAlertRow(e));
+                }
+            }
+        });
+    }
+
+    private TextView buildAlertRow(final AlertEntry e) {
+        TextView tv = new TextView(context);
+        boolean emergency = e.status == 7;
+        int color = emergency ? 0xFFFF3B30 : 0xFFFFA726;
+        tv.setText(displayLines(e));
+        tv.setTextColor(color);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(4), dp(2), dp(6), dp(2));
+        tv.setBackgroundColor(0x66000000);
+        tv.setClickable(true);
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean ok = goToEntry(e);
+                if (!ok) {
+                    Log.i(TAG, "alert entry has no position: " + e.call);
+                }
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(3);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private String displayLines(AlertEntry e) {
+        String first = (e.status == 7 ? "紧急 " : "优先 ") + e.call;
+        String second = (e.kind == AlertEntry.KIND_SOS)
+                ? (e.text != null ? e.text : "")
+                : ("Mic-E " + micEName(e.status));
+        return first + "\n" + clip(second, SECOND_LINE_WIDTH);
+    }
+
+    private int dp(int v) {
+        return (int) (v * context.getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    /** 供条目与左下角文字共用的「居中 + 1 km」。 */
+    boolean goToEntry(AlertEntry e) {
+        if (e == null || !e.hasPos || mapView == null) {
+            return false;
+        }
+        GeoPoint p = new GeoPoint(e.lat, e.lon);
+        double widthPx = Math.max(1, mapView.getWidth());
+        double resolution = VIEW_METERS / widthPx;
+        double scale = mapView.mapResolutionAsMapScale(resolution);
+        mapView.getMapController().panZoomTo(p, scale, true);
+        return true;
+    }
+
 
     // ------------------------------------------------------------------
     // 报警动作
@@ -463,8 +630,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
     private static String micEName(int status) {
         switch (status) {
-            case 7: return "Emergency (M7)";
-            case 6: return "Priority (M6)";
+            case 7: return "Emergency (M7) 紧急状态";
+            case 6: return "Priority (M6) 优先任务";
             case 5: return "Special (M5)";
             case 4: return "Committed (M4)";
             case 3: return "Returning (M3)";
@@ -615,15 +782,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
         @Override
         public boolean goTo(boolean select) {
-            if (!e.hasPos || mapView == null) {
-                return false;
-            }
-            GeoPoint p = new GeoPoint(e.lat, e.lon);
-            double widthPx = Math.max(1, mapView.getWidth());
-            double resolution = VIEW_METERS / widthPx;
-            double scale = mapView.mapResolutionAsMapScale(resolution);
-            mapView.getMapController().panZoomTo(p, scale, true);
-            return true;
+            return goToEntry(e);
         }
 
         @Override
