@@ -164,6 +164,11 @@ public final class AprsIsManager {
                 appendLogColored(text, emergency ? AprsEmergencyAlerts.LOG_COLOR_RED
                         : AprsEmergencyAlerts.LOG_COLOR_ORANGE);
             }
+
+            @Override
+            public void note(String text) {
+                appendLog(text);
+            }
         });
         this.alerts.register();
         this.hideApfm = AprsIsPrefs.getHideApfm(context);
@@ -548,6 +553,22 @@ public final class AprsIsManager {
         tncStatus = "TNC stopped";
         appendLog(">>> BT TNC stop");
         publishTncStatus();
+    }
+
+    /**
+     * 面板「测试告警」：完全不依赖射频链路，直接驱动告警引擎，
+     * 用来区分「告警层坏了」还是「报文根本没收到」。
+     */
+    public void testMicEAlert(int status) {
+        if (alerts != null) {
+            alerts.onMicE("TEST-" + status, status, 34.6865, 113.6151);
+        }
+    }
+
+    public void testSosMessage() {
+        if (alerts != null) {
+            alerts.onMessage("TEST-1", "TEST", "SOS 测试消息");
+        }
     }
 
     public void dispose() {

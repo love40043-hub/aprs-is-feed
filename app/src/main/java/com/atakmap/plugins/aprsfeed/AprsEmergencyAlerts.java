@@ -93,6 +93,10 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     /** LOG 输出回调：true = 紧急（红），false = 优先（橙）。 */
     public interface Logger {
         void log(boolean emergency, String text);
+
+        /** 普通（灰色）旁注，用于排查「收到的报文到底进没进来」。 */
+        default void note(String text) {
+        }
     }
 
     private Logger logger;
@@ -225,7 +229,15 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
     /** APRS 文本消息：正文前 10 个字符内出现 SOS / MAYDAY / EMERGENCY / HELP。 */
     public void onMessage(String fromCall, String toCall, String text) {
-        if (text == null || !AprsIsPrefs.getAlertSos(context)) {
+        if (text == null) {
+            return;
+        }
+        // 先无条件记一条灰色备注：只要插件真的收到了文本消息，LOG 里一定看得到，
+        // 便于把「报文没进来」和「关键词没命中/开关没开」区分开。
+        if (logger != null) {
+            logger.note("收到消息 " + fromCall + "→" + toCall + ": " + text);
+        }
+        if (!AprsIsPrefs.getAlertSos(context)) {
             return;
         }
         String head = text.length() > SOS_SCAN_CHARS ? text.substring(0, SOS_SCAN_CHARS) : text;
@@ -362,14 +374,29 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         if (strip != null || mapView == null) {
             return;
         }
-        View parentView = (View) mapView.getParent();
-        if (!(parentView instanceof ViewGroup)) {
-            parentView = mapView.getRootView();
+        // 首选 Activity 内容根（FrameLayout）：贴在这里一定在地图之上、且能用
+        // BOTTOM|START 精确落位；退而求其次才是 MapView 的父容器。
+        ViewGroup parent = null;
+        View root = mapView.getRootView();
+        if (root != null) {
+            View content = root.findViewById(android.R.id.content);
+            if (content instanceof FrameLayout) {
+                parent = (ViewGroup) content;
+            }
         }
-        if (!(parentView instanceof ViewGroup)) {
+        if (parent == null) {
+            View p = (View) mapView.getParent();
+            if (p instanceof ViewGroup) {
+                parent = (ViewGroup) p;
+            }
+        }
+        if (parent == null && root instanceof ViewGroup) {
+            parent = (ViewGroup) root;
+        }
+        if (parent == null) {
+            Log.w(TAG, "strip attach failed: no ViewGroup parent");
             return;
         }
-        ViewGroup parent = (ViewGroup) parentView;
         LinearLayout ll = new LinearLayout(context);
         ll.setOrientation(LinearLayout.VERTICAL);
         ll.setClickable(false);
@@ -390,6 +417,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             parent.addView(ll, lp);
             ll.bringToFront();
             strip = ll;
+            Log.i(TAG, "strip attached to " + parent.getClass().getName()
+                    + " children=" + parent.getChildCount());
         } catch (Throwable t) {
             Log.w(TAG, "strip attach failed: " + t.getMessage());
         }
@@ -397,21 +426,17 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
     /** 按时间倒序重建左下角提示（每条两行，点击 = 居中 + 1 km）。 */
     private void rebuildStrip() {
-        final LinearLayout stripRef = strip;
-        if (stripRef == null) {
-            ui.post(new Runnable() {
-                @Override
-                public void run() {
-                    ensureStrip();
-                    rebuildStrip();
-                }
-            });
-            return;
-        }
         ui.post(new Runnable() {
             @Override
             public void run() {
-                stripRef.removeAllViews();
+                if (strip == null) {
+                    ensureStrip();
+                }
+                if (strip == null) {
+                    // 挂载失败只记一次，绝不自旋重投（否则 UI 线程会被打满）
+                    return;
+                }
+                strip.removeAllViews();
                 List<AlertEntry> copy;
                 synchronized (entries) {
                     copy = new ArrayList<>(entries);
@@ -424,7 +449,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     }
                 });
                 for (AlertEntry e : copy) {
-                    stripRef.addView(buildAlertRow(e));
+                    strip.addView(buildAlertRow(e));
                 }
             }
         });

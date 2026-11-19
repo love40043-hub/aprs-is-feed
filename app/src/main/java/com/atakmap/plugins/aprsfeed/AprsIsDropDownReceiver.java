@@ -379,6 +379,33 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         root.addView(toneSpinner, matchWrap());
 
+        // 测试按钮：不接射频也能验证「告警要不要得出来」，用来区分告警层故障和报文没进来。
+        LinearLayout testRow = new LinearLayout(pluginContext);
+        testRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button testM7 = new Button(pluginContext);
+        testM7.setText("测试 M7 告警");
+        testM7.setTextColor(0xFFECEFF1);
+        testM7.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        testM7.setOnClickListener(v -> {
+            if (manager != null) {
+                manager.testMicEAlert(7);
+            }
+        });
+        testRow.addView(testM7, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button testSos = new Button(pluginContext);
+        testSos.setText("测试 SOS 消息");
+        testSos.setTextColor(0xFFECEFF1);
+        testSos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        testSos.setOnClickListener(v -> {
+            if (manager != null) {
+                manager.testSosMessage();
+            }
+        });
+        testRow.addView(testSos, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(testRow, matchWrap());
+
         TextView alertHint = new TextView(pluginContext);
         alertHint.setText("红色=M7 紧急 / SOS；橙红色=M6 优先。点击提示条目：地图居中并放大到 1 km。"
                 + "M7 收到同台非紧急帧即撤销；SOS 条目 15 分钟后自动消失。");
