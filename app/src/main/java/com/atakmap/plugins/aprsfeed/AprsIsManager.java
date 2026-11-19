@@ -157,6 +157,7 @@ public final class AprsIsManager {
         this.display = new AprsIsMapDisplay(mapView, context);
         // 紧急告警引擎（1.3.0）：Mic-E M7/M6 + SOS 文本。
         this.alerts = new AprsEmergencyAlerts(mapView, context);
+        this.alerts.setMapDisplay(this.display);
         this.alerts.setLogger(new AprsEmergencyAlerts.Logger() {
             @Override
             public void log(boolean emergency, String text) {
@@ -207,6 +208,9 @@ public final class AprsIsManager {
         try {
             if (display == null) {
                 display = new AprsIsMapDisplay(mapView, context);
+                if (alerts != null) {
+                    alerts.setMapDisplay(display);
+                }
             }
             if (client == null) {
                 client = new AprsIsClient(clientListener);

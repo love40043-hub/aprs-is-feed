@@ -321,6 +321,21 @@ public final class AprsIsMapDisplay {
     }
 
     /**
+     * 该呼号在地图上最后一次的坐标（{lat, lon}），没有画过就返回 null。
+     * 给告警用：文本消息本身不带坐标时，用它在地图上已有的最后一个位置来居中和放大。
+     *
+     * <p>严格按「完整呼号」匹配（含 SSID，如 {@code BG6KYT-1} 不会匹配 {@code BG6KYT-7}），
+     * 不做基呼号模糊匹配。</p>
+     */
+    public double[] lastPosition(String call) {
+        StationState st = byCallUpper.get(callKey(call));
+        if (st == null || (st.lat == 0 && st.lon == 0)) {
+            return null;
+        }
+        return new double[]{st.lat, st.lon};
+    }
+
+    /**
      * 该呼号是不是「本机电台自己」——必须是「呼号 + SSID」完全相等，不做基呼号模糊匹配。
      *
      * <p>判据优先级：

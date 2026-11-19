@@ -103,6 +103,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
     private Logger logger;
 
+    /** 地图显示对象（可为 null），用于查台站最后一次坐标。 */
+    private volatile AprsIsMapDisplay mapDisplay;
+
     public void setLogger(Logger l) {
         this.logger = l;
     }
@@ -133,6 +136,11 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     public AprsEmergencyAlerts(MapView mapView, Context context) {
         this.mapView = mapView;
         this.context = context;
+    }
+
+    /** 地图显示对象：消息不带坐标时，从它取该台站最后一次画出的位置。 */
+    public void setMapDisplay(AprsIsMapDisplay display) {
+        this.mapDisplay = display;
     }
 
     // ------------------------------------------------------------------
@@ -258,17 +266,21 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         }
         AlertEntry e = upsert(fromCall, AlertEntry.KIND_SOS, 7,
                 Double.NaN, Double.NaN, text, false);
-        AlertEntry known = findAnyPos(fromCall);
-        if (known != null) {
-            e.lat = known.lat;
-            e.lon = known.lon;
+        // 文本消息本身不带坐标：先看告警列表，再看地图上这个台站最后一次的位置；
+        // 两处都没有就保持无坐标（点击不居中）。
+        double[] pos = lastPosition(fromCall);
+        boolean lastKnown = false;
+        if (pos != null) {
+            e.lat = pos[0];
+            e.lon = pos[1];
             e.hasPos = true;
+            lastKnown = pos.length > 2 && pos[2] == 1;
         }
         notifyAdapter();
         emitLog(true, "SOS " + fromCall + " · " + text);
         alert(e, "APRS SOS：" + fromCall,
                 shortBody("SOS " + text),
-                chatForSos(fromCall, toCall, text, e.lat, e.lon), fromCall, true);
+                chatForSos(fromCall, toCall, text, e.lat, e.lon, lastKnown), fromCall, true);
     }
 
     // ------------------------------------------------------------------
@@ -329,6 +341,25 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             }
         }
         return null;
+    }
+
+    /** 消息不带坐标时用的兜底：告警条目里的，或地图上该台站最后一次画出的位置。
+     *  两者都按完整呼号（含 SSID）精确匹配，不认基呼号。
+     *  返回 {lat, lon, src}，src=1 表示坐标取自地图上的「上次上报位置」。 */
+    private double[] lastPosition(String call) {
+        AlertEntry a = findAnyPos(call);
+        if (a != null) {
+            return new double[]{a.lat, a.lon, 0};
+        }
+        AprsIsMapDisplay d = mapDisplay;
+        if (d == null) {
+            return null;
+        }
+        double[] p = d.lastPosition(call);
+        if (p == null) {
+            return null;
+        }
+        return new double[]{p[0], p[1], 1};
     }
 
     /** SOS 15 分钟；Mic-E 跟随站点老化（默认 61 分钟）。 */
@@ -413,7 +444,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.START);
             flp.leftMargin = dp(6);
-            flp.bottomMargin = dp(50);
+            flp.bottomMargin = dp(18);
             lp = flp;
         } else {
             lp = new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -707,7 +738,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
     /** SOS 消息进聊天窗口的完整内容：类型、呼号、收件、时间、原文、位置。 */
     private String chatForSos(String fromCall, String toCall, String text,
-                              double lat, double lon) {
+                              double lat, double lon, boolean lastKnown) {
         StringBuilder sb = new StringBuilder();
         sb.append("【SOS 紧急告警】").append('\n');
         sb.append("呼号：").append(fromCall == null ? "" : fromCall).append('\n');
@@ -717,6 +748,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         sb.append("时间：").append(stamp()).append('\n');
         sb.append("内容：").append(text == null ? "" : text).append('\n');
         sb.append("位置：").append(posText(lat, lon));
+        if (lastKnown) {
+            sb.append("（地图上次位置）");
+        }
         return sb.toString();
     }
 
