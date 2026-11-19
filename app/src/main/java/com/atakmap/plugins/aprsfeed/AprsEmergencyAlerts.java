@@ -222,7 +222,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             emitLog(status == 7, (status == 7 ? "紧急 " : "优先 ") + call
                     + " · Mic-E " + micEName(status));
             if (status == 7) {
-                alert(e, "APRS 紧急：" + call, bodyForMicE(status, lat, lon), call, true);
+                alert(e, "APRS 紧急：" + call,
+                        shortBody(bodyForMicE(status, lat, lon)),
+                        chatForMicE(status, lat, lon), call, true);
             }
         } else if (removeMicE(call)) {
             notifyAdapter();
@@ -264,7 +266,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         }
         notifyAdapter();
         emitLog(true, "SOS " + fromCall + " · " + text);
-        alert(e, "APRS SOS：" + fromCall, text, fromCall, true);
+        alert(e, "APRS SOS：" + fromCall,
+                shortBody("SOS " + text),
+                chatForSos(fromCall, toCall, text, e.lat, e.lon), fromCall, true);
     }
 
     // ------------------------------------------------------------------
@@ -515,8 +519,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     // 报警动作
     // ------------------------------------------------------------------
 
-    private void alert(final AlertEntry e, String title, String body, String fromCall,
-                       boolean audible) {
+    private void alert(final AlertEntry e, String title, String notifyBody, String chatBody,
+                       String fromCall, boolean audible) {
         boolean wantSound = audible && AprsIsPrefs.getAlertSound(context);
         boolean wantVibrate = audible && AprsIsPrefs.getAlertVibrate(context);
         long now = System.currentTimeMillis();
@@ -533,9 +537,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             }
         }
         // 息屏可见的系统通知；声音走插件自己的通道，通知本身无声（避免双响）。
-        postNotification(title, body);
-        // 完整原文进 ATAK 消息窗口
-        injectChat(fromCall, body);
+        postNotification(title, notifyBody);
+        // 完整内容进 ATAK 消息窗口（发件人 = APRS 呼号，正文 = 完整报警信息）
+        injectChat(fromCall, chatBody);
     }
 
     private void startOneBeep() {
@@ -633,7 +637,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
      * 是因为该广播只认 {@code Intent.getBundleExtra("chat_bundle")}，
      * 直接 putExtra 的字段会被整个丢掉。</p>
      */
-    private void injectChat(String fromCall, String body) {
+    private void injectChat(String fromCall, String chatBody) {
         try {
             ChatDatabase db = ChatDatabase.getInstance(context);
             GroupContact group = new GroupContact(CHAT_CONVERSATION, CHAT_CONVERSATION);
@@ -642,7 +646,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             b.putString("conversationId", CHAT_CONVERSATION);
             b.putString("conversationName", CHAT_CONVERSATION);
             b.putString("messageId", UUID.randomUUID().toString());
-            b.putString("message", fromCall + ": " + body);
+            b.putString("message", chatBody);
             b.putString("senderCallsign", fromCall);
             b.putString("senderUid", fromCall);
             b.putLong("sentTime", System.currentTimeMillis());
@@ -679,6 +683,51 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             case 1: return "En Route (M1)";
             default: return "Off Duty (M0)";
         }
+    }
+
+    /** 通知栏只放一行，超长截断；聊天窗口用完整内容。 */
+    private String shortBody(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.length() > 80 ? s.substring(0, 80) + "…" : s;
+    }
+
+    private String stamp() {
+        return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .format(new java.util.Date());
+    }
+
+    private String posText(double lat, double lon) {
+        if (!Double.isNaN(lat) && !Double.isNaN(lon) && lat != 0 && lon != 0) {
+            return String.format(Locale.US, "%.5fN %.5fE", lat, lon);
+        }
+        return "无坐标";
+    }
+
+    /** SOS 消息进聊天窗口的完整内容：类型、呼号、收件、时间、原文、位置。 */
+    private String chatForSos(String fromCall, String toCall, String text,
+                              double lat, double lon) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【SOS 紧急告警】").append('\n');
+        sb.append("呼号：").append(fromCall == null ? "" : fromCall).append('\n');
+        if (toCall != null && !toCall.trim().isEmpty()) {
+            sb.append("收件：").append(toCall.trim()).append('\n');
+        }
+        sb.append("时间：").append(stamp()).append('\n');
+        sb.append("内容：").append(text == null ? "" : text).append('\n');
+        sb.append("位置：").append(posText(lat, lon));
+        return sb.toString();
+    }
+
+    /** Mic-E 告警进聊天窗口的完整内容：状态、时间、位置。 */
+    private String chatForMicE(int status, double lat, double lon) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(status == 7 ? "【紧急状态 M7】" : "【优先任务 M6】").append('\n');
+        sb.append("时间：").append(stamp()).append('\n');
+        sb.append("状态：").append(micEName(status)).append('\n');
+        sb.append("位置：").append(posText(lat, lon));
+        return sb.toString();
     }
 
     private String bodyForMicE(int status, double lat, double lon) {
