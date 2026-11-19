@@ -32,17 +32,12 @@ import com.atakmap.android.maps.DefaultMapGroup;
 import com.atakmap.android.maps.ILocation;
 import com.atakmap.android.maps.MapGroup;
 import com.atakmap.android.maps.MapView;
-import com.atakmap.android.maps.Marker;
 import com.atakmap.android.overlay.MapOverlay;
 import com.atakmap.android.util.NotificationUtil;
-import com.atakmap.android.util.IconUtilities;
-import com.atakmap.coremap.maps.assets.Icon;
 import com.atakmap.coremap.maps.coords.GeoBounds;
 import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.coremap.maps.coords.MutableGeoBounds;
 
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -83,14 +78,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private static final String[] SOS_KEYWORDS = {"SOS", "MAYDAY", "EMERGENCY", "HELP"};
     private static final int SOS_SCAN_CHARS = 10;
     private static final String CHAT_CONVERSATION = "APRS 紧急告警";
-    /** 地图上叠加的告警图标（独立 marker，不替换站点原有 APRS 符号）。 */
-    private static final String ALERT_MARKER_PREFIX = "aprsfeed-alert-";
-    /** 告警 marker 的标记位（用 meta 区分，不再用非法的 CoT 类型串）。 */
-    private static final String ALERT_MARKER_TYPE = "aprsfeed-alert";
-    /** 与站点 marker 相同的合法 CoT 类型。 */
-    private static final String ALERT_COT_TYPE = "a-f-G-U-C-I";
-    /** 告警图标所在的地图子分组名。 */
-    private static final String ALERT_GROUP_NAME = "APRS 紧急告警";
+
 
     public static final String IDENTIFIER = "APRSFeed.Emergency";
 
@@ -123,10 +111,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     /** 地图显示对象（可为 null），用于查台站最后一次坐标。 */
     private volatile AprsIsMapDisplay mapDisplay;
 
-    /** 告警叠加图标：uid → Marker，只在该台站处于告警态且已有坐标时存在。 */
-    private final java.util.Map<String, Marker> alertMarkers = new java.util.HashMap<>();
-    /** 告警图标所在的子分组（懒建）。 */
-    private MapGroup alertGroup;
+    /** 已经标记为告警的呼号（大写、含 SSID），用于判断何时恢复站点原样。 */
+    private final java.util.Set<String> alertingCalls = new java.util.HashSet<>();
+
     /** 地图上是否叠加告警图标（设置项，默认开）。关掉后不再往地图里加 marker。 */
     private volatile boolean mapIconEnabled = true;
     /** 是否把告警投到 ATAK 消息窗口（设置项，默认开）。 */
@@ -178,11 +165,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             @Override
             public void run() {
                 try {
-                    if (enabled) {
-                        syncAlertMarkers();
-                    } else {
-                        removeAllAlertMarkers();
-                    }
+                    // 开关只决定铃铛图标；红字仍然要跟着告警走
+                    syncAlertMarkers();
                 } catch (Throwable t) {
                     Log.w(TAG, "map icon toggle failed: " + t.getMessage());
                 }
@@ -522,10 +506,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 if (strip == null) {
                     ensureStrip();
                 }
-                // 地图上的告警图标与左下提示用同一份条目，先同步（可单独关闭）
-                if (mapIconEnabled) {
-                    syncAlertMarkers();
-                }
+                // 地图上的告警标记（红字必做，铃铛图标按开关）与左下提示共用同一份条目
+                syncAlertMarkers();
                 if (strip == null) {
                     // 挂载失败只记一次，绝不自旋重投（否则 UI 线程会被打满）
                     return;
@@ -555,17 +537,22 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     }
 
     /**
-     * 地图上的告警图标（方案 A：叠加，不改站点原有 marker）。
+     * 把告警状态反映到「台站自己的 marker」上，不再额外叠一个独立 marker。
      *
-     * <p>每个「处于告警态且有坐标」的条目对应一个独立 marker，uid 由告警类型 + 完整
-     * 呼号（含 SSID）组成；告警条目过期或被撤销时对应 marker 一并移除。只在 UI 线程调用。</p>
+     * <p>之前每一代都在告警位置新加一个 marker，于是同一位置挤着两个 marker：
+     * 站点的 APRS 符号 + 告警的铃铛，标签还会互相压住——用户看到的就是
+     * 「图标显示不对 / 有的呼号不变红」。现在改成直接改站点 marker：红色呼号
+     * + 铃铛图标，告警过期或撤销时恢复原样。</p>
+     *
+     * <p>只在 UI 线程调用（rebuildStrip 的 Runnable 里）。</p>
      */
     private void syncAlertMarkers() {
-        if (mapView == null) {
+        AprsIsMapDisplay display = mapDisplay;
+        if (display == null) {
             return;
         }
-        // 试运行标记：加图标前落盘，20 秒后清；崩了下次启动会自动关掉图标
-        if (!iconTrialArmed) {
+        // 试运行标记：第一次改站点图标前落盘，20 秒后清；崩了下次启动会自动关掉图标
+        if (mapIconEnabled && !iconTrialArmed) {
             iconTrialArmed = true;
             try {
                 AprsIsPrefs.setAlertIconTrial(context, true);
@@ -579,116 +566,43 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 Log.w(TAG, "icon trial flag failed: " + t.getMessage());
             }
         }
-        List<AlertEntry> copy;
+        java.util.Set<String> active = new java.util.HashSet<>();
         synchronized (entries) {
-            copy = new ArrayList<>(entries);
+            for (AlertEntry e : entries) {
+                if (e.call != null) {
+                    active.add(e.call.trim().toUpperCase(Locale.US));
+                }
+            }
         }
-        java.util.Set<String> want = new java.util.HashSet<>();
-        for (AlertEntry e : copy) {
-            if (!e.hasPos || Double.isNaN(e.lat) || Double.isNaN(e.lon)
-                    || (e.lat == 0 && e.lon == 0)) {
+        // 新进入告警 / 仍在告警：标记红字；铃铛图标只在开关打开时贴
+        for (String call : active) {
+            if (alertingCalls.add(call)) {
+                Log.i(TAG, "alert tint on " + call + " bell=" + mapIconEnabled);
+            }
+            display.setCallAlert(call, true, mapIconEnabled);
+        }
+        // 已过期/已撤销：恢复站点原来的图标与颜色
+        java.util.Iterator<String> it = alertingCalls.iterator();
+        while (it.hasNext()) {
+            String call = it.next();
+            if (active.contains(call)) {
                 continue;
             }
-            String uid = alertMarkerUid(e);
-            want.add(uid);
-            Marker m = alertMarkers.get(uid);
-            if (m == null) {
-                try {
-                    GeoPoint p = new GeoPoint(e.lat, e.lon);
-                    m = new Marker(p, uid);
-                    // 关键：与站点 marker 用同一个合法 CoT 类型。1.3.6/1.3.7/1.4.1 三次
-                    // GL 崩溃都发生在自定义类型 "aprsfeed-alert" 的 marker 上，站点
-                    // marker 用 a-f-G-U-C-I 从未崩过。
-                    m.setType(ALERT_COT_TYPE);
-                    m.setTitle(e.call);
-                    m.setMetaString("callsign", e.call);
-                    m.setMetaBoolean(ALERT_MARKER_TYPE, true);
-                    m.setMetaBoolean("editable", false);
-                    m.setMetaBoolean("movable", false);
-                    m.setTextColor(0xFFFF3B30);
-                    // 用 ATAK 官方助手贴图标（它自己给 adapt_marker_icon + encodeBitmap）
-                    IconUtilities.setIcon(context, m, R.drawable.ic_alert_bell, true);
-                    if (m.getIcon() == null) {
-                        // 没有图标就不要往地图里放：ATAK 渲染空图标的 marker 会走
-                        // 原生 IconPointStyle，参数非法会直接把 GL 线程顶掉。
-                        Log.w(TAG, "alert icon unavailable, skip alert marker");
-                        continue;
-                    }
-                    MapGroup g = ensureAlertGroup();
-                    if (g == null) {
-                        Log.w(TAG, "alert group unavailable, skip alert marker");
-                        continue;
-                    }
-                    g.addItem(m);
-                    alertMarkers.put(uid, m);
-                    Log.i(TAG, "alert marker added " + uid + " type=" + m.getType()
-                            + " iconUri=" + m.getIcon().getImageUri(0));
-                } catch (Throwable t) {
-                    Log.w(TAG, "alert marker add failed: " + t.getMessage());
-                }
-            } else {
-                try {
-                    m.setPoint(new GeoPoint(e.lat, e.lon));
-                    m.setTitle(e.call);
-                } catch (Throwable t) {
-                    Log.w(TAG, "alert marker move failed: " + t.getMessage());
-                }
-            }
-        }
-        // 清理已经不再告警的条目
-        try {
-            java.util.Iterator<java.util.Map.Entry<String, Marker>> it =
-                    alertMarkers.entrySet().iterator();
-            while (it.hasNext()) {
-                java.util.Map.Entry<String, Marker> en = it.next();
-                if (want.contains(en.getKey())) {
-                    continue;
-                }
-                try {
-                    en.getValue().removeFromGroup();
-                } catch (Throwable t) {
-                    Log.w(TAG, "alert marker remove failed: " + t.getMessage());
-                }
-                it.remove();
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "alert marker prune failed: " + t.getMessage());
+            display.setCallAlert(call, false, false);
+            Log.i(TAG, "alert tint off " + call);
+            it.remove();
         }
     }
 
-    private String alertMarkerUid(AlertEntry e) {
-        return ALERT_MARKER_PREFIX
-                + (e.kind == AlertEntry.KIND_SOS ? "sos-" : "mice-") + e.call;
-    }
-
+    /** 收尾：所有告警标记恢复原样（插件停止/关开关时调用）。 */
     private void removeAllAlertMarkers() {
-        for (Marker m : alertMarkers.values()) {
-            try {
-                m.removeFromGroup();
-            } catch (Throwable ignored) {
+        AprsIsMapDisplay display = mapDisplay;
+        if (display != null) {
+            for (String call : alertingCalls) {
+                display.setCallAlert(call, false, false);
             }
         }
-        alertMarkers.clear();
-    }
-
-
-    /** 告警图标放在自己的子分组里（与站点 marker 同一层级），不直接挂到 rootGroup。 */
-    private MapGroup ensureAlertGroup() {
-        MapGroup cached = alertGroup;
-        if (cached != null) {
-            return cached;
-        }
-        MapGroup root = mapView.getRootGroup();
-        if (root == null) {
-            return null;
-        }
-        MapGroup found = root.findMapGroup(ALERT_GROUP_NAME);
-        if (found == null) {
-            found = new DefaultMapGroup(ALERT_GROUP_NAME);
-            root.addGroup(found);
-        }
-        alertGroup = found;
-        return found;
+        alertingCalls.clear();
     }
 
     private TextView buildAlertRow(final AlertEntry e) {

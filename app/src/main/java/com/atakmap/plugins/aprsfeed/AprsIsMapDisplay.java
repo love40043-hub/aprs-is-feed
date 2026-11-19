@@ -73,6 +73,13 @@ public final class AprsIsMapDisplay {
     /** 本机位置跟随的轮询周期：2 秒（MAP_MOVED 事件之外的兜底）。 */
     private static final long SELF_CHECK_INTERVAL_MS = 2000L;
     private static final int ICON_TARGET_PX = 36;
+    /** 告警台站的呼号标签颜色（红）。 */
+    private static final int ALERT_TEXT_COLOR = 0xFFFF3B30;
+    /** 告警期间被改成红字的 marker 的原色，恢复时还原。uid → 原 color。 */
+    private final Map<String, Integer> alertSavedColors = new ConcurrentHashMap<>();
+    /** 当前贴了铃铛图标的 marker uid：站点随后收到新信标重算图标时要重新贴回铃铛。 */
+    private final java.util.Set<String> alertBellUids =
+            java.util.Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     /** 连线颜色（橙红，与参考图一致）——经中继转发的路径。 */
     private static final int LINK_STROKE_COLOR = 0xFFFF5722;
     /** 直连（0 跳，没经过任何中继）连线颜色：青蓝，与中继链区分。 */
@@ -396,6 +403,83 @@ public final class AprsIsMapDisplay {
         applyIcon(marker, iconPath);
     }
 
+    /**
+     * 把某个呼号标记为「告警中 / 已恢复」。
+     *
+     * <p>直接改该台站自己的 marker：红字 + 铃铛图标（bell=true 时才换图标）。
+     * 恢复时用站点当前的 APRS 符号图标重新 {@link #applyIcon}，颜色回到原值。
+     * 必须只在 UI 线程调用。</p>
+     */
+    public void setCallAlert(final String call, final boolean on, final boolean bell) {
+        if (call == null || call.trim().isEmpty()) {
+            return;
+        }
+        final String key = callKey(call);
+        if (mapView == null) {
+            return;
+        }
+        mapView.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    StationState st = byCallUpper.get(key);
+                    MapGroup g = ensureGroup();
+                    if (g == null) {
+                        return;
+                    }
+                    Marker m = null;
+                    if (st != null) {
+                        MapItem it = g.deepFindUID(st.uid);
+                        if (it instanceof Marker) {
+                            m = (Marker) it;
+                        }
+                    }
+                    if (m == null) {
+                        // 站点还没上图（比如 SOS 文本消息先到、信标还没来）
+                        Log.i(TAG, "alert: station not on map yet " + call);
+                        return;
+                    }
+                    if (on) {
+                        if (!alertSavedColors.containsKey(st.uid)) {
+                            alertSavedColors.put(st.uid, m.getTextColor());
+                        }
+                        m.setTextColor(ALERT_TEXT_COLOR);
+                        if (bell) {
+                            alertBellUids.add(st.uid);
+                            applyBellIcon(m);
+                            Log.i(TAG, "alert on " + call + " icon="
+                                    + (m.getIcon() != null ? m.getIcon().getImageUri(0) : "null"));
+                        } else if (alertBellUids.remove(st.uid) && st.iconPath != null) {
+                            // 开关被关掉：撤掉铃铛，站点回到自己的 APRS 符号，红字保留
+                            applyIcon(m, st.iconPath);
+                        }
+                    } else {
+                        Integer c = alertSavedColors.remove(st.uid);
+                        if (c != null) {
+                            m.setTextColor(c);
+                        }
+                        alertBellUids.remove(st.uid);
+                        if (st.iconPath != null) {
+                            applyIcon(m, st.iconPath);
+                        }
+                        Log.i(TAG, "alert off " + call);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "setCallAlert failed: " + t.getMessage());
+                }
+            }
+        });
+    }
+
+    /** 把铃铛图标贴到已有 marker 上（走 ATAK 官方助手，内部 encodeBitmap + adapt 标记）。 */
+    private void applyBellIcon(Marker marker) {
+        try {
+            IconUtilities.setIcon(context, marker, R.drawable.ic_alert_bell, true);
+        } catch (Throwable t) {
+            Log.w(TAG, "bell icon failed: " + t.getMessage());
+        }
+    }
+
     private void applyIcon(Marker marker, String iconPath) {
         if (marker == null || iconPath == null || iconPath.isEmpty()) {
             return;
@@ -422,6 +506,11 @@ public final class AprsIsMapDisplay {
             Icon icon = new Icon.Builder()
                     .setImageUri(0, encoded).build();
             marker.setIcon(icon);
+            // 该台站正处于告警态时，新信标重算出来的符号图标要立刻换回铃铛，
+            // 否则下一次位置更新就把告警图标冲掉了。
+            if (alertBellUids.contains(marker.getUID())) {
+                applyBellIcon(marker);
+            }
         } catch (Exception e) {
             Log.w(TAG, "applyIcon failed: " + e.getMessage());
         }
