@@ -24,6 +24,7 @@ import android.util.Log;
 import android.widget.BaseAdapter;
 
 import com.atakmap.android.chat.ChatDatabase;
+import com.atakmap.android.contact.GroupContact;
 import com.atakmap.android.hierarchy.HierarchyListItem;
 import com.atakmap.android.hierarchy.action.Action;
 import com.atakmap.android.hierarchy.action.GoTo;
@@ -79,6 +80,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private static final String CHAT_CONVERSATION = "APRS 紧急告警";
     /** 该会话在 ATAK 聊天库里的 id：必须与显示名不同，否则会被当成「非本地组」显示 &lt;unknown&gt;。 */
     private static final String CHAT_ID = "b3e4a5c6-d7e8-4f90-a1b2-c3d4e5f6a7b9";
+    /** 会话组是否已在聊天库里建好（只建一次）。 */
+    private static boolean chatGroupReady;
 
 
     public static final String IDENTIFIER = "APRSFeed.Emergency";
@@ -95,8 +98,6 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private int remainingBeeps;
     /** 每个呼号各自的上一次响铃时间：不同呼号互不影响，同一呼号 3 分钟内不重复响。 */
     private final java.util.Map<String, Long> lastBeepByCall = new java.util.HashMap<>();
-    /** 每个呼号上一次往 ATAK 消息窗口写报警的时间（聊天节流，独立于声音）。 */
-    private final java.util.Map<String, Long> lastChatByCall = new java.util.HashMap<>();
     /** 屏幕左下角自绘提示层（不依赖 ATAK 告警列表渲染）。 */
     private LinearLayout strip;
 
@@ -428,15 +429,6 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 }
             }
         }
-        synchronized (lastChatByCall) {
-            java.util.Iterator<java.util.Map.Entry<String, Long>> it =
-                    lastChatByCall.entrySet().iterator();
-            while (it.hasNext()) {
-                if (now - it.next().getValue() > ALERT_TTL_MS) {
-                    it.remove();
-                }
-            }
-        }
     }
 
     private void notifyAdapter() {
@@ -708,20 +700,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         // 息屏可见的系统通知；声音走插件自己的通道，通知本身无声（避免双响）。
         postNotification(title, notifyBody);
         // 完整内容进 ATAK 消息窗口（发件人 = APRS 呼号，正文 = 完整报警信息）。
-        // 与声音各自独立节流：同一呼号 3 分钟内只写一条，否则持续报警的台站
-        // 每个信标都算一次报警，会把会话刷屏。
+        // 不节流：每收到一条报警就写一条，消息窗口与 LOG 保持同一节奏。
         if (chatPushEnabled) {
-            boolean chatDue;
-            synchronized (lastChatByCall) {
-                Long last = lastChatByCall.get(key);
-                chatDue = last == null || now - last >= REPEAT_MS;
-                if (chatDue) {
-                    lastChatByCall.put(key, now);
-                }
-            }
-            if (chatDue) {
-                injectChat(fromCall, chatBody);
-            }
+            injectChat(fromCall, chatBody);
         }
     }
 
@@ -820,9 +801,36 @@ public final class AprsEmergencyAlerts implements MapOverlay {
      * 是因为该广播只认 {@code Intent.getBundleExtra("chat_bundle")}，
      * 直接 putExtra 的字段会被整个丢掉。</p>
      */
+    /**
+     * 保证「APRS 紧急告警」这个会话在聊天库里是一条<b>本地自建组</b>。
+     *
+     * <p>ChatDatabase.isUserGroup(name, id) 要求 name 和 id 不相等，否则
+     * createdLocally 写成 false，ATAK 在消息列表里就把标题渲染成
+     * {@code <unknown>}。所以这里 uid 用固定 UUID、name 用中文，二者分开，
+     * addGroup 才会写出一条 createdLocally=true 的 Groups 行。</p>
+     *
+     * <p>首次调用顺带删掉 1.4.3/1.4.4 用中文名当 conversationId 留下的坏会话。</p>
+     */
+    private void ensureChatGroup(ChatDatabase db) {
+        synchronized (AprsEmergencyAlerts.class) {
+            if (chatGroupReady) {
+                return;
+            }
+            try {
+                db.removeGroup(CHAT_CONVERSATION);
+            } catch (Throwable t) {
+                Log.w(TAG, "remove legacy chat group failed: " + t.getMessage());
+            }
+            db.addGroup(new GroupContact(CHAT_ID, CHAT_CONVERSATION), true);
+            chatGroupReady = true;
+            Log.i(TAG, "chat group ready id=" + CHAT_ID);
+        }
+    }
+
     private void injectChat(String fromCall, String chatBody) {
         try {
             ChatDatabase db = ChatDatabase.getInstance(context);
+            ensureChatGroup(db);
             Bundle b = new Bundle();
             // conversationId 必须是「和 conversationName 不一样」的串：ATAK 的
             // ChatDatabase.isUserGroup(name, id) 里 name.equals(id) 会判成假，
