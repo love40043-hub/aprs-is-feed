@@ -907,7 +907,18 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 it.putExtra("id", rowId);
                 it.putExtra("groupId", groupId);
                 it.putExtra("conversationId", CHAT_ID);
-                context.sendBroadcast(it);
+                // 关键：ChatManagerMapComponent 的 newChatMessageReceiver 是用
+                // AtakBroadcast（内部 LocalBroadcastManager）注册的进程内广播，
+                // 普通 Context.sendBroadcast 它根本收不到 —— 这就是之前会话
+                // 打开后不再追加新消息的原因。必须走同一个通道。
+                try {
+                    boolean sent = com.atakmap.android.ipc.AtakBroadcast.getInstance()
+                            .sendBroadcast(it);
+                    chatDiag("atakBroadcast NEW_CHAT_MESSAGE sent=" + sent
+                            + " id=" + rowId + " groupId=" + groupId);
+                } catch (Throwable t) {
+                    chatDiag("atakBroadcast failed: " + t);
+                }
             }
         } catch (Throwable t) {
             Log.w(TAG, "chat inject failed: " + t.getMessage());
