@@ -172,14 +172,13 @@ public final class AprsIsManager {
             }
         });
         this.alerts.register();
-        // 上次加告警图标时进程被顶掉过（试运行标记还在）→ 这次自动关掉图标，避免反复闪退
-        if (AprsIsPrefs.getAlertIconTrial(context)) {
-            AprsIsPrefs.setAlertIconTrial(context, false);
-            AprsIsPrefs.setAlertMapIcon(context, false);
-            appendLog("上次添加警报图标时 ATAK 崩溃过，已自动关闭「地图叠加告警图标」");
-        }
-        this.alerts.setChatPushEnabled(AprsIsPrefs.getAlertChatPush(context));
-        this.alerts.setMapIconEnabled(AprsIsPrefs.getAlertMapIcon(context));
+        // 1.4.9：设置面板去掉了这两个开关，功能固定开启。
+        // 顺带把历史版本可能残留的 false 覆盖掉（否则装过旧版的手机会一直关着）。
+        AprsIsPrefs.setAlertIconTrial(context, false);
+        AprsIsPrefs.setAlertMapIcon(context, true);
+        AprsIsPrefs.setAlertChatPush(context, true);
+        this.alerts.setChatPushEnabled(true);
+        this.alerts.setMapIconEnabled(true);
         this.hideApfm = AprsIsPrefs.getHideApfm(context);
         this.uplinkEnabled = AprsIsPrefs.getUplinkEnabled(context);
         this.receiveEnabled = AprsIsPrefs.getReceiveEnabled(context);

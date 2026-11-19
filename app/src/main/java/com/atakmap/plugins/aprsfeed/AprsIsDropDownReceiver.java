@@ -336,7 +336,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         Spinner toneSpinner = new Spinner(pluginContext);
         toneSpinner.setBackgroundColor(0xFF37474F);
-        final String[] toneLabels = new String[]{"内置双音", "内置脉冲", "系统提示音"};
+        final String[] toneLabels = new String[]{"内置双音", "内置脉冲",
+                "系统提示音（系统需要开启声音通知权限）"};
         ArrayAdapter<String> toneAdapter = new ArrayAdapter<String>(pluginContext,
                 android.R.layout.simple_spinner_item, toneLabels) {
             @Override
@@ -378,60 +379,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
         });
         root.addView(toneSpinner, matchWrap());
-
-        // 测试按钮：不接射频也能验证「告警要不要得出来」，用来区分告警层故障和报文没进来。
-        LinearLayout testRow = new LinearLayout(pluginContext);
-        testRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button testM7 = new Button(pluginContext);
-        testM7.setText("测试 M7 告警");
-        testM7.setTextColor(0xFFECEFF1);
-        testM7.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        testM7.setOnClickListener(v -> {
-            if (manager != null) {
-                manager.testMicEAlert(7);
-            }
-        });
-        testRow.addView(testM7, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button testSos = new Button(pluginContext);
-        testSos.setText("测试 SOS 消息");
-        testSos.setTextColor(0xFFECEFF1);
-        testSos.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        testSos.setOnClickListener(v -> {
-            if (manager != null) {
-                manager.testSosMessage();
-            }
-        });
-        testRow.addView(testSos, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(testRow, matchWrap());
-
-        // 地图图标 / 消息窗口推送：出问题时可以单独关掉，便于定位是哪一段引起闪退
-        CheckBox mapIconBox = new CheckBox(pluginContext);
-        mapIconBox.setText("地图叠加告警图标（ATAK 警告图标）");
-        mapIconBox.setTextColor(0xFFCCCCCC);
-        mapIconBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        mapIconBox.setPadding(0, dp(2), 0, dp(2));
-        mapIconBox.setChecked(AprsIsPrefs.getAlertMapIcon(pluginContext));
-        mapIconBox.setOnCheckedChangeListener((b, checked) -> {
-            if (manager != null) {
-                manager.setAlertMapIcon(checked);
-            }
-        });
-        root.addView(mapIconBox, matchWrap());
-
-        CheckBox chatPushBox = new CheckBox(pluginContext);
-        chatPushBox.setText("告警推进 ATAK 消息窗口");
-        chatPushBox.setTextColor(0xFFCCCCCC);
-        chatPushBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        chatPushBox.setPadding(0, dp(2), 0, dp(2));
-        chatPushBox.setChecked(AprsIsPrefs.getAlertChatPush(pluginContext));
-        chatPushBox.setOnCheckedChangeListener((b, checked) -> {
-            if (manager != null) {
-                manager.setAlertChatPush(checked);
-            }
-        });
-        root.addView(chatPushBox, matchWrap());
 
         TextView alertHint = new TextView(pluginContext);
         alertHint.setText("红色=M7 紧急 / SOS；橙红色=M6 优先。点击提示条目：地图居中并放大到 1 km。"
