@@ -43,8 +43,6 @@ import com.atakmap.coremap.maps.coords.MutableGeoBounds;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.os.Environment;
-import java.io.File;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -90,17 +88,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private static final String ALERT_MARKER_TYPE = "aprsfeed-alert";
     /** 告警图标所在的地图子分组名。 */
     private static final String ALERT_GROUP_NAME = "APRS 紧急告警";
-    /** ATAK 自带 Google 图标集的 uid（里面就有红色警告三角）。 */
-    private static final String GOOGLE_ICONSET_UID = "f7f71666-8b28-4b57-9fbb-e38e61d33b79";
-    /** 优先尝试的警告类图标文件名。 */
-    private static final String[] ALERT_ICON_FILES = {
-            "warning.png", "alert.png", "caution.png", "attention.png",
-            "hazard.png", "danger.png", "emergency.png", "exclamation.png",
-            "problem.png", "urgent.png"
-    };
-    private static final java.util.regex.Pattern ALERT_ICON_PATTERN =
-            java.util.regex.Pattern.compile(
-                    "(warning|alert|caution|attention|hazard|danger|emergency|exclam|urgent)");
+    /** 告警铃铛图标的目标边长（与站点图标一致，36 px）。 */
+    private static final int ALERT_ICON_PX = 36;
 
     public static final String IDENTIFIER = "APRSFeed.Emergency";
 
@@ -139,9 +128,6 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private Icon sosBadgeIcon;
     /** 告警图标所在的子分组（懒建）。 */
     private MapGroup alertGroup;
-    /** 从 ATAK 图标集里取到的警告位图（只解析一次；null 表示没找到）。 */
-    private Bitmap alertBadge;
-    private boolean alertBadgeLoaded;
     /** 地图上是否叠加告警图标（设置项，默认开）。关掉后不再往地图里加 marker。 */
     private volatile boolean mapIconEnabled = true;
     /** 是否把告警投到 ATAK 消息窗口（设置项，默认开）。 */
@@ -616,8 +602,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     m.setMetaString("callsign", e.call);
                     m.setMetaBoolean("editable", false);
                     m.setMetaBoolean("movable", false);
-                    // 与 ATAK 自带图标同样的适配标记，避免按原始像素直出
-                    m.setMetaBoolean("adapt_marker_icon", true);
+                    // 与站点 marker 完全一致：只给 imageUri，不加 adapt_marker_icon、
+                    // 不调 setSize（1.3.6/1.3.7 的 GL 崩溃就出在这两处）
                     m.setTextColor(0xFFFF3B30);
                     Icon ic = sosIcon();
                     if (ic != null) {
@@ -625,7 +611,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     } else {
                         // 没有图标就不要往地图里放：ATAK 渲染空图标的 marker 会走
                         // 原生 IconPointStyle，参数非法会直接把 GL 线程顶掉。
-                        Log.w(TAG, "sos icon unavailable, skip alert marker");
+                        Log.w(TAG, "alert icon unavailable, skip alert marker");
                         continue;
                     }
                     MapGroup g = ensureAlertGroup();
@@ -684,178 +670,44 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         alertMarkers.clear();
     }
 
-    /** 告警图标：直接取 ATAK 自带图标集里的警告符号（红色警告三角），不再自造位图。 */
+    /**
+     * 告警图标：插件内的红色铃铛（ic_alert_bell）。
+     *
+     * <p>走的是站点图标那条已经长期验证过的通路：解码 → 等比缩到 36 px →
+     * {@link IconUtilities#encodeBitmap} → 只设 {@code imageUri}。不调 {@code setSize}，
+     * 也不加 {@code adapt_marker_icon}，与 {@code AprsIsMapDisplay.applyIcon} 完全一致——
+     * 1.3.6/1.3.7 那次 GL 线程崩溃就出在自定义尺寸/适配标记这条分支上。</p>
+     */
     private Icon sosIcon() {
         if (sosBadgeIcon != null) {
             return sosBadgeIcon;
         }
         try {
-            Bitmap bmp = alertBadgeBitmap();
-            if (bmp == null) {
-                Log.w(TAG, "alert icon not found in atak iconsets");
+            Bitmap src = BitmapFactory.decodeResource(context.getResources(),
+                    R.drawable.ic_alert_bell);
+            if (src == null) {
+                Log.w(TAG, "alert bell decode failed");
                 return null;
             }
-            int w = bmp.getWidth();
-            int h = bmp.getHeight();
-            if (w <= 0 || h <= 0) {
-                return null;
-            }
-            String encoded = IconUtilities.encodeBitmap(bmp);
+            int srcW = Math.max(1, src.getWidth());
+            int srcH = Math.max(1, src.getHeight());
+            float scale = Math.max((float) ALERT_ICON_PX / srcW, (float) ALERT_ICON_PX / srcH);
+            int outW = Math.max(ALERT_ICON_PX, Math.round(srcW * scale));
+            int outH = Math.max(ALERT_ICON_PX, Math.round(srcH * scale));
+            Bitmap scaled = Bitmap.createScaledBitmap(src, outW, outH, true);
+            String encoded = IconUtilities.encodeBitmap(scaled);
             if (encoded == null || encoded.isEmpty()) {
+                Log.w(TAG, "alert bell encode failed");
                 return null;
             }
             sosBadgeIcon = new Icon.Builder()
                     .setImageUri(0, encoded)
-                    .setSize(w, h)
                     .build();
+            Log.i(TAG, "alert bell icon " + outW + "x" + outH);
             return sosBadgeIcon;
         } catch (Throwable t) {
-            Log.w(TAG, "alert icon failed: " + t.getMessage());
+            Log.w(TAG, "alert bell icon failed: " + t.getMessage());
             return null;
-        }
-    }
-
-    /**
-     * 从 ATAK 图标集目录里挑一张警告用图标。
-     *
-     * <p>ATAK 自带的图标集都摊在 {@code /sdcard/atak/tools/iconset/<图标集uid>/<分组>/<文件>.png}。
-     * 优先用 Google 图标集（uid 固定）里的红色警告三角，找不到再按文件名全盘搜一遍，
-     * 名字命中 warning / alert / caution / attention / hazard 之类即可。</p>
-     */
-    private Bitmap alertBadgeBitmap() {
-        if (alertBadgeLoaded) {
-            return alertBadge;
-        }
-        alertBadgeLoaded = true;
-        try {
-            File found = findAlertIconFile();
-            if (found == null) {
-                return null;
-            }
-            Bitmap bmp = BitmapFactory.decodeFile(found.getAbsolutePath());
-            if (bmp == null) {
-                Log.w(TAG, "alert icon decode failed: " + found.getAbsolutePath());
-                return null;
-            }
-            alertBadge = bmp;
-            Log.i(TAG, "alert icon: " + found.getAbsolutePath()
-                    + " (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
-            return bmp;
-        } catch (Throwable t) {
-            Log.w(TAG, "alert icon resolve failed: " + t.getMessage());
-            return null;
-        }
-    }
-
-    private File findAlertIconFile() {
-        File root = new File(Environment.getExternalStorageDirectory(),
-                "atak/tools/iconset");
-        // 先把图标集目录的真实现状落盘：找不到图标时，用户把这份 txt 发回来就能
-        // 直接硬编码确切的文件名，不必再猜。
-        int hit = dumpIconsetInventory(root);
-        if (!root.isDirectory()) {
-            Log.w(TAG, "iconset dir missing: " + root.getAbsolutePath());
-            return null;
-        }
-        // 一次遍历把三层以内的 png 全收进来，再按优先级挑：
-        // ① 任意图标集里名字完全等于候选名的（优先 Google 图标集）
-        // ② 名字里带 warning/alert/caution 之类关键词的
-        java.util.List<File> all = new java.util.ArrayList<>();
-        collectPng(root, 3, all);
-        for (String name : ALERT_ICON_FILES) {
-            File g = pickByName(all, name, GOOGLE_ICONSET_UID);
-            if (g != null) {
-                return g;
-            }
-            File any = pickByName(all, name, null);
-            if (any != null) {
-                return any;
-            }
-        }
-        for (File f : all) {
-            if (ALERT_ICON_PATTERN.matcher(f.getName().toLowerCase(Locale.US)).find()) {
-                return f;
-            }
-        }
-        Log.w(TAG, "iconset scanned " + all.size() + " png, no warning icon (dump " + hit + " lines)");
-        return null;
-    }
-
-    /** 在已收集的文件里找名字完全等于 name 的；preferUid 不为空时只在那个图标集里找。 */
-    private File pickByName(java.util.List<File> all, String name, String preferUid) {
-        for (File f : all) {
-            if (!name.equalsIgnoreCase(f.getName())) {
-                continue;
-            }
-            if (preferUid == null || f.getAbsolutePath().contains(preferUid)) {
-                return f;
-            }
-        }
-        return null;
-    }
-
-    private void collectPng(File dir, int depth, java.util.List<File> out) {
-        if (dir == null || depth < 0 || out.size() >= 3000) {
-            return;
-        }
-        File[] fs = dir.listFiles();
-        if (fs == null) {
-            return;
-        }
-        for (File f : fs) {
-            if (f.isDirectory()) {
-                collectPng(f, depth - 1, out);
-            } else if (f.getName().toLowerCase(Locale.US).endsWith(".png")) {
-                out.add(f);
-            }
-        }
-    }
-
-    /**
-     * 把图标集目录的真实现状写到 {@code /sdcard/atak/aprsfeed-iconset.txt}，返回写出的行数。
-     *
-     * <p>ATAK 的图标集文件名叫什么，公开资料里查不到（图标集不打在 main.jar 里），只能
-     * 靠设备自己报。这份清单里就是设备上真实存在的 png 路径，拿回来即可硬编码。</p>
-     */
-    private int dumpIconsetInventory(File root) {
-        try {
-            StringBuilder sb = new StringBuilder();
-            sb.append("root=").append(root.getAbsolutePath()).append('\n');
-            sb.append("exists=").append(root.exists())
-                    .append(" isDir=").append(root.isDirectory()).append('\n');
-            String[] top = root.list();
-            sb.append("topEntries=").append(top == null ? "null(无读取权限)" : top.length)
-                    .append('\n');
-            java.util.List<File> all = new java.util.ArrayList<>();
-            collectPng(root, 3, all);
-            sb.append("pngCount=").append(all.size()).append('\n');
-            int limit = Math.min(all.size(), 600);
-            for (int i = 0; i < limit; i++) {
-                File f = all.get(i);
-                String p = f.getAbsolutePath();
-                if (p.startsWith(root.getAbsolutePath())) {
-                    p = p.substring(root.getAbsolutePath().length() + 1);
-                }
-                sb.append("png ").append(p).append('\n');
-            }
-            File out = new File(Environment.getExternalStorageDirectory(),
-                    "atak/aprsfeed-iconset.txt");
-            File dir = out.getParentFile();
-            if (dir != null && !dir.exists()) {
-                dir.mkdirs();
-            }
-            java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
-            try {
-                fos.write(sb.toString().getBytes("UTF-8"));
-            } finally {
-                fos.close();
-            }
-            Log.i(TAG, "iconset inventory -> " + out.getAbsolutePath()
-                    + " (png=" + all.size() + ")");
-            return limit;
-        } catch (Throwable t) {
-            Log.w(TAG, "iconset inventory failed: " + t.getMessage());
-            return 0;
         }
     }
 
@@ -993,7 +845,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 return;
             }
             player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build());
             player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
@@ -1014,7 +866,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             Ringtone r = RingtoneManager.getRingtone(context, uri);
             if (r != null) {
                 r.setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build());
                 r.play();
