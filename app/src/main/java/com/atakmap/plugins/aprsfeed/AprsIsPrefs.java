@@ -56,6 +56,12 @@ public final class AprsIsPrefs {
      *  只有用户自己打开后才开始画，打开之前收到的数据不补画。 */
     public static final String PREF_APRSIS_SHOW_TRACK = "aprsfeed_show_track";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
+    // 紧急告警（1.3.0）
+    public static final String PREF_ALERT_MICE = "aprsfeed_alert_mice";
+    public static final String PREF_ALERT_SOS = "aprsfeed_alert_sos";
+    public static final String PREF_ALERT_SOUND = "aprsfeed_alert_sound";
+    public static final String PREF_ALERT_VIBRATE = "aprsfeed_alert_vibrate";
+    public static final String PREF_ALERT_TONE = "aprsfeed_alert_tone";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
     public static final String KEY_CAT_APRSIS = "aprsfeed_cat_aprsis";
@@ -346,6 +352,53 @@ public final class AprsIsPrefs {
 
     public static void setPathLinkEnabled(Context context, boolean on) {
         set(context, PREF_APRSIS_PATH_LINK, String.valueOf(on));
+    }
+
+    // ---- 紧急告警（1.3.0） ----
+
+    /** 收到 Mic-E M7/M6 时进告警列表（M7 发声）。默认开。 */
+    public static boolean getAlertMicE(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_ALERT_MICE, "true"));
+    }
+
+    public static void setAlertMicE(Context context, boolean on) {
+        set(context, PREF_ALERT_MICE, String.valueOf(on));
+    }
+
+    /** 收到正文带 SOS 关键词的文本消息时报警。默认开。 */
+    public static boolean getAlertSos(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_ALERT_SOS, "true"));
+    }
+
+    public static void setAlertSos(Context context, boolean on) {
+        set(context, PREF_ALERT_SOS, String.valueOf(on));
+    }
+
+    /** 报警发声。默认开（勿扰模式下由系统静音）。 */
+    public static boolean getAlertSound(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_ALERT_SOUND, "true"));
+    }
+
+    public static void setAlertSound(Context context, boolean on) {
+        set(context, PREF_ALERT_SOUND, String.valueOf(on));
+    }
+
+    /** 报警振动。默认开。 */
+    public static boolean getAlertVibrate(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_ALERT_VIBRATE, "true"));
+    }
+
+    public static void setAlertVibrate(Context context, boolean on) {
+        set(context, PREF_ALERT_VIBRATE, String.valueOf(on));
+    }
+
+    /** 报警音：{@code twotone}（内置双音，默认）/ {@code pulse}（内置脉冲）/ {@code system}（系统提示音）。 */
+    public static String getAlertTone(Context context) {
+        return get(context, PREF_ALERT_TONE, "twotone");
+    }
+
+    public static void setAlertTone(Context context, String tone) {
+        set(context, PREF_ALERT_TONE, tone == null ? "twotone" : tone);
     }
 
     /**

@@ -40,6 +40,15 @@ public final class AprsIsClient {
 
         /** A raw server line (data or # status) — shown in the plugin LOG window. */
         void onLog(String message);
+
+        /** An APRS text message (":CALL     :text{id") — used for SOS alerting. */
+        default void onMessage(String fromCall, String toCall, String text) {
+        }
+
+        /** Mic-E message code for any Mic-E packet (0=M0 … 7=M7, emergency alerting). */
+        default void onMicEEmergency(String sourceCall, int status, double lat,
+                                     double lon, String comment) {
+        }
     }
 
     /** Lightweight position carrier (decoupled from map code). */
@@ -52,6 +61,8 @@ public final class AprsIsClient {
         public final String comment;
         /** APRS path segment from the raw TNC2 line (digipeaters, qAC, server hops). */
         public final String path;
+        /** Mic-E message code (0=M0 … 6=M6, 7=M7) or -1 when not Mic-E. */
+        public int micEStatus = -1;
 
         public AprsParserPosition(String sourceCall, double latitude, double longitude,
                                   char symbolTable, char symbolCode, String comment,

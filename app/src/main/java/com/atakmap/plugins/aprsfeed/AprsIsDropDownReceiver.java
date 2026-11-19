@@ -6,6 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.widget.AdapterView;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -309,6 +313,55 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         showTrackHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         showTrackHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(showTrackHint, matchWrap());
+
+        // 紧急告警（1.3.0）：Mic-E M7/M6 与 SOS 文本。
+        final Context ctx = pluginContext;
+        root.addView(buildLabel("紧急告警"), matchWrap());
+
+        root.addView(alertBox("收到 Mic-E 紧急(M7) / 优先(M6) 时报警",
+                AprsIsPrefs.getAlertMicE(ctx),
+                (b, c) -> AprsIsPrefs.setAlertMicE(ctx, c)), matchWrap());
+
+        root.addView(alertBox("收到含 SOS / MAYDAY / EMERGENCY / HELP 的文本消息时报警",
+                AprsIsPrefs.getAlertSos(ctx),
+                (b, c) -> AprsIsPrefs.setAlertSos(ctx, c)), matchWrap());
+
+        root.addView(alertBox("报警发声（响 5 次，间隔 1 秒；勿扰时静音）",
+                AprsIsPrefs.getAlertSound(ctx),
+                (b, c) -> AprsIsPrefs.setAlertSound(ctx, c)), matchWrap());
+
+        root.addView(alertBox("报警振动",
+                AprsIsPrefs.getAlertVibrate(ctx),
+                (b, c) -> AprsIsPrefs.setAlertVibrate(ctx, c)), matchWrap());
+
+        Spinner toneSpinner = new Spinner(pluginContext);
+        ArrayAdapter<String> toneAdapter = new ArrayAdapter<>(pluginContext,
+                android.R.layout.simple_spinner_item,
+                new String[]{"内置双音", "内置脉冲", "系统提示音"});
+        toneAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        toneSpinner.setAdapter(toneAdapter);
+        String tone = AprsIsPrefs.getAlertTone(ctx);
+        toneSpinner.setSelection("pulse".equals(tone) ? 1 : ("system".equals(tone) ? 2 : 0));
+        toneSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                AprsIsPrefs.setAlertTone(ctx, position == 2 ? "system"
+                        : (position == 1 ? "pulse" : "twotone"));
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        root.addView(toneSpinner, matchWrap());
+
+        TextView alertHint = new TextView(pluginContext);
+        alertHint.setText("红色=M7 紧急 / SOS；橙红色=M6 优先。点击提示条目：地图居中并放大到 1 km。"
+                + "M7 收到同台非紧急帧即撤销；SOS 条目 15 分钟后自动消失。");
+        alertHint.setTextColor(0xFF78909C);
+        alertHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        alertHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(alertHint, matchWrap());
 
         // 网关分组标题（电台 RF ↔ APRS-IS 服务器转发开关）。
         root.addView(buildLabel("网关"), matchWrap());
@@ -1219,11 +1272,26 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         if (logView == null) {
             return;
         }
-        StringBuilder sb = new StringBuilder();
+        // 紧急告警行在 LOG 里单独染色：\u0002 = 红（M7/SOS），\u0003 = 橙（M6）
+        SpannableStringBuilder sb = new SpannableStringBuilder();
         for (String line : logBuffer) {
-            sb.append(line).append('\n');
+            int color = 0xFF90A4AE;
+            String text = line;
+            if (!text.isEmpty() && text.charAt(0) == AprsEmergencyAlerts.LOG_COLOR_RED) {
+                color = 0xFFFF3B30;
+                text = text.substring(1);
+            } else if (!text.isEmpty() && text.charAt(0) == AprsEmergencyAlerts.LOG_COLOR_ORANGE) {
+                color = 0xFFFFA726;
+                text = text.substring(1);
+            }
+            int start = sb.length();
+            sb.append(text).append('\n');
+            if (color != 0xFF90A4AE) {
+                sb.setSpan(new ForegroundColorSpan(color), start, sb.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
-        logView.setText(sb.toString());
+        logView.setText(sb);
         if (logScroll != null) {
             logScroll.fullScroll(View.FOCUS_DOWN);
             logView.post(() -> {
@@ -1234,8 +1302,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
     }
 
-    private TextView buildLabel(String text) {
-        TextView label = new TextView(pluginContext);
+    /** 设置面板里的复选框（统一字号/颜色/间距）。 */
+    private CheckBox alertBox(String text, boolean checked,
+                              android.widget.CompoundButton.OnCheckedChangeListener l) {
+        CheckBox cb = new CheckBox(pluginContext);
+        cb.setText(text);
+        cb.setTextColor(0xFFCCCCCC);
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        cb.setPadding(0, dp(2), 0, dp(2));
+        cb.setChecked(checked);
+        cb.setOnCheckedChangeListener(l);
+        return cb;
+    }
+
+    private TextView buildLabel(String text) {        TextView label = new TextView(pluginContext);
         label.setText(text);
         label.setTextColor(LABEL_COLOR);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);

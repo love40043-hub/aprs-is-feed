@@ -1,0 +1,676 @@
+package com.atakmap.plugins.aprsfeed;
+
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.util.Log;
+import android.widget.BaseAdapter;
+
+import com.atakmap.android.hierarchy.HierarchyListItem;
+import com.atakmap.android.hierarchy.action.Action;
+import com.atakmap.android.hierarchy.action.GoTo;
+import com.atakmap.android.maps.DefaultMapGroup;
+import com.atakmap.android.maps.ILocation;
+import com.atakmap.android.maps.MapGroup;
+import com.atakmap.android.maps.MapView;
+import com.atakmap.android.overlay.MapOverlay;
+import com.atakmap.android.util.NotificationUtil;
+import com.atakmap.coremap.maps.coords.GeoBounds;
+import com.atakmap.coremap.maps.coords.GeoPoint;
+import com.atakmap.coremap.maps.coords.MutableGeoBounds;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/**
+ * APRS 紧急告警引擎（1.3.0）。
+ *
+ * <p>触发源：Mic-E M7（Emergency）/ M6（Priority）、以及正文前 10 个字符含
+ * SOS / MAYDAY / EMERGENCY / HELP 的 APRS 文本消息。</p>
+ *
+ * <p>展示：注册为 ATAK 的告警图层（{@code MapOverlayManager.addAlertsOverlay}），
+ * 条目出现在屏幕左侧「告警」列表；点击走 {@link GoTo} 居中并缩放到约 1 km。</p>
+ */
+public final class AprsEmergencyAlerts implements MapOverlay {
+
+    private static final String TAG = "APRSFeed.Alert";
+
+    /** LOG 行颜色控制字符（面板渲染时转换）。 */
+    public static final char LOG_COLOR_RED = '\u0002';
+    public static final char LOG_COLOR_ORANGE = '\u0003';
+
+    /** 点击后视野宽度：1 km。 */
+    private static final double VIEW_METERS = 1000.0;
+    /** 同一条告警的重复提醒间隔。 */
+    private static final long REPEAT_MS = 3 * 60 * 1000L;
+    /** 响 5 次，间隔 1 秒。 */
+    private static final int SOUND_REPEATS = 5;
+    private static final long SOUND_GAP_MS = 1000L;
+    /** SOS 文本条目存活 15 分钟。 */
+    private static final long SOS_TTL_MS = 15 * 60 * 1000L;
+    private static final long PRUNE_INTERVAL_MS = 20 * 1000L;
+    /** 第二行显示宽度（全角算 2）。 */
+    private static final int SECOND_LINE_WIDTH = 20;
+    private static final String[] SOS_KEYWORDS = {"SOS", "MAYDAY", "EMERGENCY", "HELP"};
+    private static final int SOS_SCAN_CHARS = 10;
+    private static final String CHAT_CONVERSATION = "APRS 紧急告警";
+
+    public static final String IDENTIFIER = "APRSFeed.Emergency";
+
+    private final MapView mapView;
+    private final Context context;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final MapGroup rootGroup = new DefaultMapGroup("APRS 紧急告警");
+
+    private final List<AlertEntry> entries = new ArrayList<>();
+    private BaseAdapter adapter;
+    private boolean registered;
+    private MediaPlayer player;
+    private int remainingBeeps;
+    private long nextSoundAllowedMs;
+
+    /** LOG 输出回调：true = 紧急（红），false = 优先（橙）。 */
+    public interface Logger {
+        void log(boolean emergency, String text);
+    }
+
+    private Logger logger;
+
+    public void setLogger(Logger l) {
+        this.logger = l;
+    }
+
+    private final Runnable beepTask = new Runnable() {
+        @Override
+        public void run() {
+            if (remainingBeeps <= 0) {
+                return;
+            }
+            remainingBeeps--;
+            startOneBeep();
+            if (remainingBeeps > 0) {
+                // 一段音约 0.9 s，等它放完再间隔 1 s
+                ui.postDelayed(this, 2200L);
+            }
+        }
+    };
+
+    private final Runnable pruneTask = new Runnable() {
+        @Override
+        public void run() {
+            prune();
+            ui.postDelayed(this, PRUNE_INTERVAL_MS);
+        }
+    };
+
+    public AprsEmergencyAlerts(MapView mapView, Context context) {
+        this.mapView = mapView;
+        this.context = context;
+    }
+
+    // ------------------------------------------------------------------
+    // 注册 / 注销
+    // ------------------------------------------------------------------
+
+    public void register() {
+        if (registered || mapView == null) {
+            return;
+        }
+        try {
+            mapView.getMapOverlayManager().addAlertsOverlay(this);
+            registered = true;
+            ui.postDelayed(pruneTask, PRUNE_INTERVAL_MS);
+        } catch (Throwable t) {
+            Log.w(TAG, "addAlertsOverlay failed: " + t.getMessage());
+        }
+    }
+
+    public void dispose() {
+        ui.removeCallbacks(beepTask);
+        ui.removeCallbacks(pruneTask);
+        stopPlayer();
+        try {
+            if (registered && mapView != null) {
+                mapView.getMapOverlayManager().removeOverlay(this);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "removeOverlay failed: " + t.getMessage());
+        }
+        registered = false;
+        entries.clear();
+        adapter = null;
+    }
+
+    public void clearAll() {
+        synchronized (entries) {
+            entries.clear();
+        }
+        notifyAdapter();
+    }
+
+    // ------------------------------------------------------------------
+    // 输入
+    // ------------------------------------------------------------------
+
+    /**
+     * 任意 Mic-E 帧：M7 报警并入列，M6 入列但不发声，其余状态撤销该台的 Mic-E 告警。
+     */
+    public void onMicE(String call, int status, double lat, double lon) {
+        if (call == null) {
+            return;
+        }
+        if (status == 7 || status == 6) {
+            if (!AprsIsPrefs.getAlertMicE(context)) {
+                return;
+            }
+            boolean hasPos = !Double.isNaN(lat) && !Double.isNaN(lon) && lat != 0 && lon != 0;
+            AlertEntry e = upsert(call, AlertEntry.KIND_MICE, status, lat, lon, null, hasPos);
+            notifyAdapter();
+            emitLog(status == 7, (status == 7 ? "紧急 " : "优先 ") + call
+                    + " · Mic-E " + micEName(status));
+            if (status == 7) {
+                alert(e, "APRS 紧急：" + call, bodyForMicE(status, lat, lon), call, true);
+            }
+        } else if (removeMicE(call)) {
+            notifyAdapter();
+        }
+    }
+
+    /** APRS 文本消息：正文前 10 个字符内出现 SOS / MAYDAY / EMERGENCY / HELP。 */
+    public void onMessage(String fromCall, String toCall, String text) {
+        if (text == null || !AprsIsPrefs.getAlertSos(context)) {
+            return;
+        }
+        String head = text.length() > SOS_SCAN_CHARS ? text.substring(0, SOS_SCAN_CHARS) : text;
+        String upper = head.toUpperCase(Locale.US);
+        boolean hit = false;
+        for (String kw : SOS_KEYWORDS) {
+            if (upper.contains(kw)) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) {
+            return;
+        }
+        AlertEntry e = upsert(fromCall, AlertEntry.KIND_SOS, 7,
+                Double.NaN, Double.NaN, text, false);
+        AlertEntry known = findAnyPos(fromCall);
+        if (known != null) {
+            e.lat = known.lat;
+            e.lon = known.lon;
+            e.hasPos = true;
+        }
+        notifyAdapter();
+        emitLog(true, "SOS " + fromCall + " · " + text);
+        alert(e, "APRS SOS：" + fromCall, text, fromCall, true);
+    }
+
+    // ------------------------------------------------------------------
+    // 条目
+    // ------------------------------------------------------------------
+
+    private AlertEntry upsert(String call, int kind, int status, double lat, double lon,
+                              String text, boolean hasPos) {
+        long now = System.currentTimeMillis();
+        synchronized (entries) {
+            for (AlertEntry e : entries) {
+                if (e.kind == kind && e.call.equalsIgnoreCase(call)) {
+                    e.status = status;
+                    e.text = text;
+                    if (hasPos) {
+                        e.lat = lat;
+                        e.lon = lon;
+                        e.hasPos = true;
+                    }
+                    e.lastSeen = now;
+                    return e;
+                }
+            }
+            AlertEntry e = new AlertEntry();
+            e.call = call;
+            e.kind = kind;
+            e.status = status;
+            e.lat = lat;
+            e.lon = lon;
+            e.hasPos = hasPos;
+            e.text = text;
+            e.firstSeen = now;
+            e.lastSeen = now;
+            entries.add(e);
+            return e;
+        }
+    }
+
+    private boolean removeMicE(String call) {
+        synchronized (entries) {
+            for (int i = entries.size() - 1; i >= 0; i--) {
+                AlertEntry e = entries.get(i);
+                if (e.kind == AlertEntry.KIND_MICE && e.call.equalsIgnoreCase(call)) {
+                    entries.remove(i);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private AlertEntry findAnyPos(String call) {
+        synchronized (entries) {
+            for (AlertEntry e : entries) {
+                if (e.hasPos && e.call.equalsIgnoreCase(call)) {
+                    return e;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** SOS 15 分钟；Mic-E 跟随站点老化（默认 61 分钟）。 */
+    private void prune() {
+        long now = System.currentTimeMillis();
+        int staleMinutes = 61;
+        try {
+            int m = AprsIsPrefs.getStaleMinutes(context);
+            if (m > 0) {
+                staleMinutes = m;
+            }
+        } catch (Throwable ignored) {
+        }
+        long staleMs = staleMinutes * 60L * 1000L;
+        boolean changed = false;
+        synchronized (entries) {
+            for (int i = entries.size() - 1; i >= 0; i--) {
+                AlertEntry e = entries.get(i);
+                long ttl = e.kind == AlertEntry.KIND_SOS ? SOS_TTL_MS : staleMs;
+                if (now - e.lastSeen > ttl) {
+                    entries.remove(i);
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            notifyAdapter();
+        }
+    }
+
+    private void notifyAdapter() {
+        final BaseAdapter a = adapter;
+        if (a != null) {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    a.notifyDataSetChanged();
+                }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 报警动作
+    // ------------------------------------------------------------------
+
+    private void alert(final AlertEntry e, String title, String body, String fromCall,
+                       boolean audible) {
+        boolean wantSound = audible && AprsIsPrefs.getAlertSound(context);
+        boolean wantVibrate = audible && AprsIsPrefs.getAlertVibrate(context);
+        long now = System.currentTimeMillis();
+        if (audible && now >= e.nextBeepAt && now >= nextSoundAllowedMs) {
+            e.nextBeepAt = now + REPEAT_MS;
+            nextSoundAllowedMs = now + REPEAT_MS;
+            if (wantSound) {
+                remainingBeeps = SOUND_REPEATS;
+                ui.removeCallbacks(beepTask);
+                ui.post(beepTask);
+            }
+            if (wantVibrate) {
+                vibrate();
+            }
+        }
+        // 息屏可见的系统通知；声音走插件自己的通道，通知本身无声（避免双响）。
+        postNotification(title, body);
+        // 完整原文进 ATAK 消息窗口
+        injectChat(fromCall, body);
+    }
+
+    private void startOneBeep() {
+        String tone = AprsIsPrefs.getAlertTone(context);
+        if ("system".equals(tone)) {
+            playSystemTone();
+        } else if ("pulse".equals(tone)) {
+            playResource(R.raw.alarm_pulse);
+        } else {
+            playResource(R.raw.alarm_twotone);
+        }
+    }
+
+    private void playResource(int resId) {
+        try {
+            stopPlayer();
+            player = MediaPlayer.create(context, resId);
+            if (player == null) {
+                return;
+            }
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+            player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer mp) {
+                    stopPlayer();
+                }
+            });
+            player.start();
+        } catch (Throwable t) {
+            Log.w(TAG, "play failed: " + t.getMessage());
+        }
+    }
+
+    private void playSystemTone() {
+        try {
+            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            Ringtone r = RingtoneManager.getRingtone(context, uri);
+            if (r != null) {
+                r.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build());
+                r.play();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "system tone failed: " + t.getMessage());
+        }
+    }
+
+    private void stopPlayer() {
+        try {
+            if (player != null) {
+                if (player.isPlaying()) {
+                    player.stop();
+                }
+                player.release();
+            }
+        } catch (Throwable ignored) {
+        }
+        player = null;
+    }
+
+    private void vibrate() {
+        try {
+            Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) {
+                return;
+            }
+            long[] pattern = {0, 400, 300, 400, 300, 800};
+            v.vibrate(VibrationEffect.createWaveform(pattern, -1));
+        } catch (Throwable t) {
+            Log.w(TAG, "vibrate failed: " + t.getMessage());
+        }
+    }
+
+    private void postNotification(String title, String body) {
+        try {
+            NotificationUtil nu = NotificationUtil.getInstance();
+            nu.initialize(context);
+            nu.postNotification(0, NotificationUtil.RED, title, body, (String) null);
+        } catch (Throwable t) {
+            Log.w(TAG, "notification failed: " + t.getMessage());
+        }
+    }
+
+    /** 完整原文投到 ATAK 消息窗口的「APRS 紧急告警」会话。 */
+    private void injectChat(String fromCall, String body) {
+        try {
+            Intent i = new Intent("com.atakmap.android.chat.NEW_CHAT_MESSAGE");
+            i.putExtra("id", UUID.randomUUID().toString());
+            i.putExtra("conversationId", CHAT_CONVERSATION);
+            i.putExtra("groupId", CHAT_CONVERSATION);
+            i.putExtra("message", fromCall + ": " + body);
+            String self = mapView.getSelfMarker() != null
+                    ? mapView.getSelfMarker().getUID() : "";
+            i.putExtra("senderUid", self);
+            i.putExtra("enableToast", false);
+            com.atakmap.android.ipc.AtakBroadcast.getInstance().sendBroadcast(i);
+        } catch (Throwable t) {
+            Log.w(TAG, "chat inject failed: " + t.getMessage());
+        }
+    }
+
+    private void emitLog(final boolean emergency, final String text) {
+        final Logger l = logger;
+        if (l == null) {
+            return;
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                l.log(emergency, text);
+            }
+        });
+    }
+
+    private static String micEName(int status) {
+        switch (status) {
+            case 7: return "Emergency (M7)";
+            case 6: return "Priority (M6)";
+            case 5: return "Special (M5)";
+            case 4: return "Committed (M4)";
+            case 3: return "Returning (M3)";
+            case 2: return "In Service (M2)";
+            case 1: return "En Route (M1)";
+            default: return "Off Duty (M0)";
+        }
+    }
+
+    private String bodyForMicE(int status, double lat, double lon) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Mic-E ").append(micEName(status));
+        if (!Double.isNaN(lat) && !Double.isNaN(lon) && lat != 0 && lon != 0) {
+            sb.append(" · ").append(String.format(Locale.US, "%.5f", lat)).append("N ")
+                    .append(String.format(Locale.US, "%.5f", lon)).append("E");
+        } else {
+            sb.append(" · 无坐标");
+        }
+        return sb.toString();
+    }
+
+    // ------------------------------------------------------------------
+    // MapOverlay
+    // ------------------------------------------------------------------
+
+    @Override
+    public String getIdentifier() {
+        return IDENTIFIER;
+    }
+
+    @Override
+    public String getName() {
+        return "APRS 紧急告警";
+    }
+
+    @Override
+    public MapGroup getRootGroup() {
+        return rootGroup;
+    }
+
+    @Override
+    public com.atakmap.android.maps.DeepMapItemQuery getQueryFunction() {
+        return null;
+    }
+
+    @Override
+    public HierarchyListItem getListModel(BaseAdapter baseAdapter, long refreshInterval,
+                                          HierarchyListItem.Sort sort) {
+        this.adapter = baseAdapter;
+        return model;
+    }
+
+    private final ListModel model = new ListModel();
+
+    private final class ListModel implements HierarchyListItem {
+        @Override public String getUID() { return IDENTIFIER + ".list"; }
+        @Override public String getTitle() { return "APRS 紧急告警"; }
+        @Override public int getPreferredListIndex() { return 0; }
+
+        @Override
+        public int getChildCount() {
+            synchronized (entries) {
+                return entries.size();
+            }
+        }
+
+        @Override public int getDescendantCount() { return getChildCount(); }
+
+        @Override
+        public HierarchyListItem getChildAt(int position) {
+            synchronized (entries) {
+                if (position < 0 || position >= entries.size()) {
+                    return null;
+                }
+                return new AlertItem(entries.get(position));
+            }
+        }
+
+        @Override public boolean isChildSupported() { return true; }
+        @Override public String getIconUri() { return null; }
+        @Override public int getIconColor() { return Color.RED; }
+        @Override public Object setLocalData(String s, Object o) { return null; }
+        @Override public Object getLocalData(String s) { return null; }
+        @Override public <T> T getLocalData(String s, Class<T> c) { return null; }
+
+        @Override
+        public <T extends Action> T getAction(Class<T> clazz) {
+            if (clazz != null && clazz.isInstance(this)) {
+                return clazz.cast(this);
+            }
+            return null;
+        }
+
+        @Override public Object getUserObject() { return null; }
+        @Override public android.view.View getExtraView() { return null; }
+        @Override public HierarchyListItem.Sort refresh(HierarchyListItem.Sort sort) { return sort; }
+    }
+
+    /** 单条告警：实现 GoTo / ILocation 才有「点击居中」。 */
+    private final class AlertItem implements HierarchyListItem, GoTo, ILocation {
+        private final AlertEntry e;
+
+        AlertItem(AlertEntry e) {
+            this.e = e;
+        }
+
+        @Override public String getUID() { return "APRSA-" + e.kind + "-" + e.call; }
+        @Override public int getPreferredListIndex() { return 0; }
+        @Override public int getChildCount() { return 0; }
+        @Override public int getDescendantCount() { return 0; }
+        @Override public HierarchyListItem getChildAt(int i) { return null; }
+        @Override public boolean isChildSupported() { return false; }
+        @Override public String getIconUri() { return null; }
+
+        @Override
+        public int getIconColor() {
+            return e.status == 7 ? Color.RED : Color.rgb(255, 111, 0);
+        }
+
+        @Override
+        public String getTitle() {
+            return (e.status == 7 ? "紧急 " : "优先 ") + e.call + "\n" + secondLine();
+        }
+
+        private String secondLine() {
+            String raw = (e.kind == AlertEntry.KIND_SOS)
+                    ? (e.text != null ? e.text : "")
+                    : ("Mic-E " + micEName(e.status));
+            return clip(raw, SECOND_LINE_WIDTH);
+        }
+
+        @Override public Object setLocalData(String s, Object o) { return null; }
+        @Override public Object getLocalData(String s) { return null; }
+        @Override public <T> T getLocalData(String s, Class<T> c) { return null; }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T extends Action> T getAction(Class<T> clazz) {
+            if (clazz != null && clazz.isInstance(this)) {
+                return (T) this;
+            }
+            return null;
+        }
+
+        @Override public Object getUserObject() { return e; }
+        @Override public android.view.View getExtraView() { return null; }
+        @Override public HierarchyListItem.Sort refresh(HierarchyListItem.Sort sort) { return sort; }
+
+        @Override
+        public boolean goTo(boolean select) {
+            if (!e.hasPos || mapView == null) {
+                return false;
+            }
+            GeoPoint p = new GeoPoint(e.lat, e.lon);
+            double widthPx = Math.max(1, mapView.getWidth());
+            double resolution = VIEW_METERS / widthPx;
+            double scale = mapView.mapResolutionAsMapScale(resolution);
+            mapView.getMapController().panZoomTo(p, scale, true);
+            return true;
+        }
+
+        @Override
+        public GeoPoint getPoint(GeoPoint reuse) {
+            return e.hasPos ? new GeoPoint(e.lat, e.lon) : null;
+        }
+
+        @Override
+        public GeoBounds getBounds(MutableGeoBounds b) {
+            return null;
+        }
+    }
+
+    /** 全角算 2 个宽度，超宽截断补省略号。 */
+    private static String clip(String s, int maxWidth) {
+        if (s == null) {
+            return "";
+        }
+        s = s.replace('\n', ' ').trim();
+        int width = 0;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            int w = c < 0x2E80 ? 1 : 2;
+            if (width + w > maxWidth) {
+                return sb.append('…').toString();
+            }
+            width += w;
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    /** 一条告警的状态。 */
+    static final class AlertEntry {
+        static final int KIND_MICE = 0;
+        static final int KIND_SOS = 1;
+
+        String call;
+        int kind;
+        int status;
+        double lat = Double.NaN;
+        double lon = Double.NaN;
+        boolean hasPos;
+        String text;
+        long firstSeen;
+        long lastSeen;
+        long nextBeepAt;
+    }
+}

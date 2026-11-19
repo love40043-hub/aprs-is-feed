@@ -35,6 +35,12 @@ public final class AprsFeedLineRouter {
         }
         AprsParser.AprsPosition pos = AprsIsLineParser.parseLine(line);
         if (pos == null) {
+            // Text messages never carry a position — dispatch them separately so
+            // the emergency engine can screen SOS/MAYDAY/... payloads.
+            AprsParser.AprsMessage msg = parseMessageLine(line);
+            if (msg != null && msg.message != null) {
+                listener.onMessage(msg.fromCallsign, msg.toCallsign, msg.message);
+            }
             return;
         }
         // Show the source call exactly as received — keep non-standard SSID
@@ -42,15 +48,62 @@ public final class AprsFeedLineRouter {
         String sourceCall = (pos.rawCall != null && !pos.rawCall.isEmpty())
                 ? pos.rawCall
                 : (pos.callsign + (pos.ssid > 0 ? "-" + pos.ssid : ""));
+        // Mic-E status goes out BEFORE the display filter: the emergency engine
+        // must see every station (no whitelist / blacklist), the map keeps using
+        // the user's precise-display filter.
+        if (pos.micEStatus >= 0) {
+            listener.onMicEEmergency(sourceCall, pos.micEStatus, pos.latitude,
+                    pos.longitude, pos.comment);
+        }
         if (filter != null && !filter.matches(sourceCall)) {
             return;
         }
         if (Double.isNaN(pos.latitude) || Double.isNaN(pos.longitude)) {
             return;
         }
-        listener.onPosition(new AprsIsClient.AprsParserPosition(sourceCall,
+        AprsIsClient.AprsParserPosition p = new AprsIsClient.AprsParserPosition(sourceCall,
                 pos.latitude, pos.longitude, pos.symbolTable, pos.symbol,
-                pos.comment, extractPath(line)));
+                pos.comment, extractPath(line));
+        p.micEStatus = pos.micEStatus;
+        listener.onPosition(p);
+    }
+
+    /** Extract an APRS text message from a TNC2 line, if the payload is one. */
+    public static AprsParser.AprsMessage parseMessageLine(String line) {
+        if (line == null) {
+            return null;
+        }
+        int colon = line.indexOf(':');
+        if (colon <= 0 || colon >= line.length() - 1) {
+            return null;
+        }
+        String header = line.substring(0, colon);
+        String payload = line.substring(colon + 1);
+        int gt = header.indexOf('>');
+        if (gt <= 0) {
+            return null;
+        }
+        String src = header.substring(0, gt).trim();
+        // Optional APRS-IS timestamp prefix (DDHHMMz / HHMMSSh).
+        if (payload.length() > 6 && payload.matches("^\\d{6}[zZhH].*")) {
+            payload = payload.substring(7);
+        }
+        // Third-party wrap: }SRC>DST,PATH:payload
+        if (!payload.isEmpty() && payload.charAt(0) == '}') {
+            AprsParser.ThirdPartyInner inner = AprsParser.unwrapThirdParty(payload);
+            if (inner == null) {
+                return null;
+            }
+            payload = inner.payload;
+            if (inner.rawFrom != null && !inner.rawFrom.isEmpty()) {
+                src = inner.rawFrom;
+            }
+        }
+        try {
+            return AprsParser.parseMessage(src, payload);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**

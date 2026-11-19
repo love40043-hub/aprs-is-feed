@@ -27,6 +27,7 @@ public final class AprsIsManager {
     private AprsIsClient client;
     private TncBluetoothClient tnc;
     private AprsIsMapDisplay display;
+    private AprsEmergencyAlerts alerts;
     private volatile boolean running;
     private volatile String lastStatus = "stopped";
     private volatile String tncStatus = "TNC stopped";
@@ -49,6 +50,21 @@ public final class AprsIsManager {
             // 同呼号 30s 节流防过度发射，语音 PTT 期间跳过（共用发射机）。
             if (rfDownlink && tnc != null && pos.latitude != 0 && pos.longitude != 0) {
                 relayIsToRf(pos);
+            }
+        }
+
+        @Override
+        public void onMicEEmergency(String sourceCall, int status, double lat,
+                                    double lon, String comment) {
+            if (alerts != null) {
+                alerts.onMicE(sourceCall, status, lat, lon);
+            }
+        }
+
+        @Override
+        public void onMessage(String fromCall, String toCall, String text) {
+            if (alerts != null) {
+                alerts.onMessage(fromCall, toCall, text);
             }
         }
 
@@ -91,6 +107,21 @@ public final class AprsIsManager {
         }
 
         @Override
+        public void onMicEEmergency(String sourceCall, int status, double lat,
+                                    double lon, String comment) {
+            if (alerts != null) {
+                alerts.onMicE(sourceCall, status, lat, lon);
+            }
+        }
+
+        @Override
+        public void onMessage(String fromCall, String toCall, String text) {
+            if (alerts != null) {
+                alerts.onMessage(fromCall, toCall, text);
+            }
+        }
+
+        @Override
         public void onStateChanged(boolean connected, String detail) {
             tncStatus = connected ? "TNC connected · " + detail : "TNC " + detail;
             Log.i(TAG, "tnc state: " + tncStatus);
@@ -124,6 +155,17 @@ public final class AprsIsManager {
             AprsIsPrefs.init(mapView.getContext());
         }
         this.display = new AprsIsMapDisplay(mapView, context);
+        // 紧急告警引擎（1.3.0）：Mic-E M7/M6 + SOS 文本。
+        this.alerts = new AprsEmergencyAlerts(mapView, context);
+        this.alerts.setLogger(new AprsEmergencyAlerts.Logger() {
+            @Override
+            public void log(boolean emergency, String text) {
+                // 颜色控制字符由面板 renderLog 解析（红 / 橙）
+                appendLogColored(text, emergency ? AprsEmergencyAlerts.LOG_COLOR_RED
+                        : AprsEmergencyAlerts.LOG_COLOR_ORANGE);
+            }
+        });
+        this.alerts.register();
         this.hideApfm = AprsIsPrefs.getHideApfm(context);
         this.uplinkEnabled = AprsIsPrefs.getUplinkEnabled(context);
         this.receiveEnabled = AprsIsPrefs.getReceiveEnabled(context);
@@ -517,6 +559,10 @@ public final class AprsIsManager {
         if (display != null) {
             display.dispose();
             display = null;
+        }
+        if (alerts != null) {
+            alerts.dispose();
+            alerts = null;
         }
         client = null;
         tnc = null;
@@ -1283,12 +1329,18 @@ public final class AprsIsManager {
     /** Marshals a log line to the panel on the UI thread. The line is also kept
      *  in the ring buffer and written to logcat, so nothing is ever lost. */
     private void appendLog(String message) {
+        appendLogColored(message, '\0');
+    }
+
+    /** Same as {@link #appendLog} but prefixes a colour control char (紧急红 / 优先橙),
+     *  which the panel's renderLog converts into a ForegroundColorSpan. */
+    private void appendLogColored(String message, char colorTag) {
         if (message == null) {
             return;
         }
         String ts = new java.text.SimpleDateFormat("HH:mm:ss",
                 java.util.Locale.US).format(new java.util.Date());
-        String line = ts + " " + message;
+        String line = (colorTag == '\0' ? "" : String.valueOf(colorTag)) + ts + " " + message;
         synchronized (logRing) {
             logRing.add(line);
             while (logRing.size() > LOG_RING_MAX) {

@@ -54,6 +54,12 @@ public class AprsParser {
         public char symbolTable;   // APRS symbol table ('/' or '\\')
         /** Populated for {@code _} weather stations and comment weather tails. */
         public AprsWeather weather;
+        /**
+         * Mic-E message code from the destination address A/B/C bits:
+         * {@code 0}=M0 Off Duty … {@code 6}=M6 Priority, {@code 7}=M7 Emergency.
+         * {@code -1} = not a Mic-E packet / unknown.
+         */
+        public int micEStatus = -1;
     }
 
     /**
@@ -401,6 +407,13 @@ public class AprsParser {
             pos.symbol = body.charAt(6);
             pos.symbolTable = body.charAt(7);
 
+            // Mic-E message code: A/B/C are bit 6 (0x40) of the first three
+            // destination characters. 000 = M7 Emergency … 111 = M0 Off Duty.
+            int statusBits = ((dst6.charAt(0) & 0x40) != 0 ? 4 : 0)
+                    | ((dst6.charAt(1) & 0x40) != 0 ? 2 : 0)
+                    | ((dst6.charAt(2) & 0x40) != 0 ? 1 : 0);
+            pos.micEStatus = 7 - statusBits;
+
             StringBuilder tmpDst = new StringBuilder(6);
             for (int i = 0; i < 6; i++) {
                 char ch = dst6.charAt(i);
@@ -490,7 +503,9 @@ public class AprsParser {
                 pos.comment = body.substring(8);
             }
             if (Double.isNaN(pos.latitude) || Double.isNaN(pos.longitude)) {
-                return null;
+                // Mic-E "NO GPS" 帧：坐标无效，但目的地地址里的紧急状态位仍然有效
+                // （M7/M6 要能报警），所以不丢包——由上层跳过地图落点。
+                return pos;
             }
             return pos;
         } catch (NumberFormatException | StringIndexOutOfBoundsException e) {
