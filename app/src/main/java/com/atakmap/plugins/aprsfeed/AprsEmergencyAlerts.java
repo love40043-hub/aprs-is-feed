@@ -817,13 +817,43 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 return;
             }
             try {
-                db.removeGroup(CHAT_CONVERSATION);
+                db.removeGroup(CHAT_CONVERSATION);   // 1.4.3/1.4.4 留下的坏会话
             } catch (Throwable t) {
-                Log.w(TAG, "remove legacy chat group failed: " + t.getMessage());
+                chatDiag("removeGroup(legacy) failed: " + t);
             }
-            db.addGroup(new GroupContact(CHAT_ID, CHAT_CONVERSATION), true);
-            chatGroupReady = true;
-            Log.i(TAG, "chat group ready id=" + CHAT_ID);
+            try {
+                db.removeGroup(CHAT_ID);             // 1.4.4 自建的那行也重建一次
+            } catch (Throwable t) {
+                chatDiag("removeGroup(id) failed: " + t);
+            }
+            try {
+                db.addGroup(new GroupContact(CHAT_ID, CHAT_CONVERSATION), true);
+                chatGroupReady = true;
+                Log.i(TAG, "chat group ready id=" + CHAT_ID);
+                chatDiag("addGroup ok; groupInfo=" + db.getGroupInfo(CHAT_ID));
+            } catch (Throwable t) {
+                chatDiag("addGroup failed: " + t);
+            }
+        }
+    }
+
+    /** 诊断：把聊天注入的真实结果追加到 /sdcard/atak/aprsfeed-chat.txt。 */
+    private void chatDiag(String line) {
+        Log.i(TAG, "chatDiag: " + line);
+        try {
+            java.io.File f = new java.io.File("/sdcard/atak/aprsfeed-chat.txt");
+            java.text.SimpleDateFormat fmt =
+                    new java.text.SimpleDateFormat("HH:mm:ss", Locale.US);
+            String ts = fmt.format(new java.util.Date());
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f, true);
+            try {
+                fos.write((ts + " " + line + "\n").getBytes("UTF-8"));
+                fos.flush();
+            } finally {
+                fos.close();
+            }
+        } catch (Throwable ignore) {
+            // 诊断写不进去就算了，绝不能影响报警流程
         }
     }
 
@@ -850,19 +880,38 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             List<Long> ids = db.addChat(b);
             Log.i(TAG, "chat injected: " + fromCall + " → " + CHAT_CONVERSATION
                     + " ids=" + ids);
+            chatDiag("inject " + fromCall + " ids=" + ids
+                    + " history=" + (db.getHistory(CHAT_ID) == null
+                            ? -1 : db.getHistory(CHAT_ID).size())
+                    + " groupInfo=" + db.getGroupInfo(CHAT_ID));
+            long rowId = ids != null && !ids.isEmpty() ? ids.get(0) : -1L;
+            long groupId = ids != null && ids.size() > 1 ? ids.get(1) : -1L;
+            // 用 ATAK 自己的解析逻辑回读一次，看接收端到底会拿到什么
+            try {
+                android.os.Bundle echo = com.atakmap.android.chat.GeoChatService
+                        .getInstance().getMessage(rowId, groupId);
+                chatDiag("echo rowId=" + rowId + " groupId=" + groupId
+                        + " conversationName="
+                        + (echo == null ? "null-bundle" : echo.getString("conversationName"))
+                        + " conversationId="
+                        + (echo == null ? "" : echo.getString("conversationId")));
+            } catch (Throwable t) {
+                chatDiag("echo failed: " + t);
+            }
             // 落库之后必须再发 ATAK 自己的「新消息」广播，否则已打开的会话不会刷新
             // （ChatManagerMapComponent 的接收端读 id / groupId / conversationId 三个 extra，
             //   自己去数据库取那一行，并更新未读数、弹提示）。
-            if (ids != null && !ids.isEmpty()) {
+            if (rowId != -1L) {
                 android.content.Intent it = new android.content.Intent(
                         "com.atakmap.android.chat.NEW_CHAT_MESSAGE");
-                it.putExtra("id", ids.get(0));
-                it.putExtra("groupId", ids.size() > 1 ? ids.get(1) : 0L);
+                it.putExtra("id", rowId);
+                it.putExtra("groupId", groupId);
                 it.putExtra("conversationId", CHAT_ID);
                 context.sendBroadcast(it);
             }
         } catch (Throwable t) {
             Log.w(TAG, "chat inject failed: " + t.getMessage());
+            chatDiag("inject failed: " + t);
         }
     }
 
