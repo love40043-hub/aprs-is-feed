@@ -64,6 +64,7 @@ public final class AprsIsPrefs {
     public static final String PREF_ALERT_TONE = "aprsfeed_alert_tone";
     public static final String PREF_ALERT_MAP_ICON = "aprsfeed_alert_map_icon";
     public static final String PREF_ALERT_CHAT_PUSH = "aprsfeed_alert_chat_push";
+    public static final String PREF_ALERT_ICON_TRIAL = "aprsfeed_alert_icon_trial";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
     public static final String KEY_CAT_APRSIS = "aprsfeed_cat_aprsis";
@@ -419,6 +420,19 @@ public final class AprsIsPrefs {
 
     public static void setAlertChatPush(Context context, boolean on) {
         set(context, PREF_ALERT_CHAT_PUSH, String.valueOf(on));
+    }
+
+    /**
+     * 加图标试运行标记：在往地图里加告警图标之前先置 true，20 秒后清掉。
+     * 若进程在这段时间被顶掉（图标 URI 非法会让 GL 线程崩溃），下次启动还能看到 true，
+     * 据此自动关掉地图图标，避免反复闪退。
+     */
+    public static boolean getAlertIconTrial(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_ALERT_ICON_TRIAL, "false"));
+    }
+
+    public static void setAlertIconTrial(Context context, boolean on) {
+        set(context, PREF_ALERT_ICON_TRIAL, String.valueOf(on));
     }
 
     /**

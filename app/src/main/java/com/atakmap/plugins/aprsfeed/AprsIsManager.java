@@ -172,6 +172,12 @@ public final class AprsIsManager {
             }
         });
         this.alerts.register();
+        // 上次加告警图标时进程被顶掉过（试运行标记还在）→ 这次自动关掉图标，避免反复闪退
+        if (AprsIsPrefs.getAlertIconTrial(context)) {
+            AprsIsPrefs.setAlertIconTrial(context, false);
+            AprsIsPrefs.setAlertMapIcon(context, false);
+            appendLog("上次添加警报图标时 ATAK 崩溃过，已自动关闭「地图叠加告警图标」");
+        }
         this.alerts.setChatPushEnabled(AprsIsPrefs.getAlertChatPush(context));
         this.alerts.setMapIconEnabled(AprsIsPrefs.getAlertMapIcon(context));
         this.hideApfm = AprsIsPrefs.getHideApfm(context);

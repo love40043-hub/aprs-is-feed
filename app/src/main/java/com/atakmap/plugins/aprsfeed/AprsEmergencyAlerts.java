@@ -86,6 +86,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     /** 地图上叠加的告警图标（独立 marker，不替换站点原有 APRS 符号）。 */
     private static final String ALERT_MARKER_PREFIX = "aprsfeed-alert-";
     private static final String ALERT_MARKER_TYPE = "aprsfeed-alert";
+    /** 告警图标所在的地图子分组名。 */
+    private static final String ALERT_GROUP_NAME = "APRS 紧急告警";
 
     public static final String IDENTIFIER = "APRSFeed.Emergency";
 
@@ -121,10 +123,14 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private final java.util.Map<String, Marker> alertMarkers = new java.util.HashMap<>();
     /** 缓存的红底白字 SOS 位图（懒加载）。 */
     private Icon sosBadgeIcon;
+    /** 告警图标所在的子分组（懒建）。 */
+    private MapGroup alertGroup;
     /** 地图上是否叠加告警图标（设置项，默认开）。关掉后不再往地图里加 marker。 */
     private volatile boolean mapIconEnabled = true;
     /** 是否把告警投到 ATAK 消息窗口（设置项，默认开）。 */
     private volatile boolean chatPushEnabled = true;
+    /** 本次会话是否已经写过「图标试运行」标记。 */
+    private boolean iconTrialArmed;
 
     public void setLogger(Logger l) {
         this.logger = l;
@@ -547,6 +553,21 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         if (mapView == null) {
             return;
         }
+        // 试运行标记：加图标前落盘，20 秒后清；崩了下次启动会自动关掉图标
+        if (!iconTrialArmed) {
+            iconTrialArmed = true;
+            try {
+                AprsIsPrefs.setAlertIconTrial(context, true);
+                ui.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        AprsIsPrefs.setAlertIconTrial(context, false);
+                    }
+                }, 20000L);
+            } catch (Throwable t) {
+                Log.w(TAG, "icon trial flag failed: " + t.getMessage());
+            }
+        }
         List<AlertEntry> copy;
         synchronized (entries) {
             copy = new ArrayList<>(entries);
@@ -575,8 +596,18 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     Icon ic = sosIcon();
                     if (ic != null) {
                         m.setIcon(ic);
+                    } else {
+                        // 没有图标就不要往地图里放：ATAK 渲染空图标的 marker 会走
+                        // 原生 IconPointStyle，参数非法会直接把 GL 线程顶掉。
+                        Log.w(TAG, "sos icon unavailable, skip alert marker");
+                        continue;
                     }
-                    mapView.getRootGroup().addItem(m);
+                    MapGroup g = ensureAlertGroup();
+                    if (g == null) {
+                        Log.w(TAG, "alert group unavailable, skip alert marker");
+                        continue;
+                    }
+                    g.addItem(m);
                     alertMarkers.put(uid, m);
                     Log.i(TAG, "alert marker added " + uid);
                 } catch (Throwable t) {
@@ -627,7 +658,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         alertMarkers.clear();
     }
 
-    /** 插件自带的红底白字 SOS 图标；只编码一次。 */
+    /** 插件自带的红底白字 SOS 图标；只编码一次。尺寸显式给出，避免 0×0 触发原生断言。 */
     private Icon sosIcon() {
         if (sosBadgeIcon != null) {
             return sosBadgeIcon;
@@ -638,16 +669,43 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             if (bmp == null) {
                 return null;
             }
+            int w = bmp.getWidth();
+            int h = bmp.getHeight();
+            if (w <= 0 || h <= 0) {
+                return null;
+            }
             String encoded = IconUtilities.encodeBitmap(bmp);
             if (encoded == null || encoded.isEmpty()) {
                 return null;
             }
-            sosBadgeIcon = new Icon.Builder().setImageUri(0, encoded).build();
+            sosBadgeIcon = new Icon.Builder()
+                    .setImageUri(0, encoded)
+                    .setSize(w, h)
+                    .build();
             return sosBadgeIcon;
         } catch (Throwable t) {
             Log.w(TAG, "sos icon failed: " + t.getMessage());
             return null;
         }
+    }
+
+    /** 告警图标放在自己的子分组里（与站点 marker 同一层级），不直接挂到 rootGroup。 */
+    private MapGroup ensureAlertGroup() {
+        MapGroup cached = alertGroup;
+        if (cached != null) {
+            return cached;
+        }
+        MapGroup root = mapView.getRootGroup();
+        if (root == null) {
+            return null;
+        }
+        MapGroup found = root.findMapGroup(ALERT_GROUP_NAME);
+        if (found == null) {
+            found = new DefaultMapGroup(ALERT_GROUP_NAME);
+            root.addGroup(found);
+        }
+        alertGroup = found;
+        return found;
     }
 
     private TextView buildAlertRow(final AlertEntry e) {
