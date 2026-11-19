@@ -121,6 +121,8 @@ android {
     defaultConfig {
         minSdkVersion 21
         targetSdkVersion 34
+        // 面板标题旁显示的版本号
+        buildConfigField "String", "PLUGIN_VERSION", "\"" + PLUGIN_VERSION + "\""
     }
 
     lint {

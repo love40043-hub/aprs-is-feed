@@ -62,6 +62,8 @@ public final class AprsIsPrefs {
     public static final String PREF_ALERT_SOUND = "aprsfeed_alert_sound";
     public static final String PREF_ALERT_VIBRATE = "aprsfeed_alert_vibrate";
     public static final String PREF_ALERT_TONE = "aprsfeed_alert_tone";
+    public static final String PREF_ALERT_MAP_ICON = "aprsfeed_alert_map_icon";
+    public static final String PREF_ALERT_CHAT_PUSH = "aprsfeed_alert_chat_push";
     public static final String PREF_APRSIS_BT_MAC = "aprsfeed_bt_mac";
 
     public static final String KEY_CAT_APRSIS = "aprsfeed_cat_aprsis";
@@ -399,6 +401,24 @@ public final class AprsIsPrefs {
 
     public static void setAlertTone(Context context, String tone) {
         set(context, PREF_ALERT_TONE, tone == null ? "twotone" : tone);
+    }
+
+    /** 地图上叠加告警图标（红底白字 SOS）。默认开。 */
+    public static boolean getAlertMapIcon(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_ALERT_MAP_ICON, "true"));
+    }
+
+    public static void setAlertMapIcon(Context context, boolean on) {
+        set(context, PREF_ALERT_MAP_ICON, String.valueOf(on));
+    }
+
+    /** 把告警完整内容投到 ATAK 消息窗口的「APRS 紧急告警」会话。默认开。 */
+    public static boolean getAlertChatPush(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_ALERT_CHAT_PUSH, "true"));
+    }
+
+    public static void setAlertChatPush(Context context, boolean on) {
+        set(context, PREF_ALERT_CHAT_PUSH, String.valueOf(on));
     }
 
     /**

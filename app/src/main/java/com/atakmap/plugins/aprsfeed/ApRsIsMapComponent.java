@@ -40,6 +40,9 @@ public final class ApRsIsMapComponent extends DropDownMapComponent {
         this.pluginContext = context;
         this.mapView = view;
 
+        // 崩溃兜底：把未捕获异常落到 /sdcard/atak/aprsfeed-crash.txt（只装一次）
+        AprsCrashGuard.install(context);
+
         aprsIsManager = new AprsIsManager(context, view);
         aprsIsDropDownReceiver = new AprsIsDropDownReceiver(view, context, aprsIsManager);
         AtakBroadcast.DocumentedIntentFilter filter =

@@ -172,6 +172,8 @@ public final class AprsIsManager {
             }
         });
         this.alerts.register();
+        this.alerts.setChatPushEnabled(AprsIsPrefs.getAlertChatPush(context));
+        this.alerts.setMapIconEnabled(AprsIsPrefs.getAlertMapIcon(context));
         this.hideApfm = AprsIsPrefs.getHideApfm(context);
         this.uplinkEnabled = AprsIsPrefs.getUplinkEnabled(context);
         this.receiveEnabled = AprsIsPrefs.getReceiveEnabled(context);
@@ -572,6 +574,22 @@ public final class AprsIsManager {
     public void testSosMessage() {
         if (alerts != null) {
             alerts.onMessage("TEST-1", "TEST", "SOS 测试消息");
+        }
+    }
+
+    /** 设置面板：地图告警图标开关。 */
+    public void setAlertMapIcon(boolean on) {
+        AprsIsPrefs.setAlertMapIcon(context, on);
+        if (alerts != null) {
+            alerts.setMapIconEnabled(on);
+        }
+    }
+
+    /** 设置面板：消息窗口推送开关。 */
+    public void setAlertChatPush(boolean on) {
+        AprsIsPrefs.setAlertChatPush(context, on);
+        if (alerts != null) {
+            alerts.setChatPushEnabled(on);
         }
     }
 

@@ -121,6 +121,10 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private final java.util.Map<String, Marker> alertMarkers = new java.util.HashMap<>();
     /** 缓存的红底白字 SOS 位图（懒加载）。 */
     private Icon sosBadgeIcon;
+    /** 地图上是否叠加告警图标（设置项，默认开）。关掉后不再往地图里加 marker。 */
+    private volatile boolean mapIconEnabled = true;
+    /** 是否把告警投到 ATAK 消息窗口（设置项，默认开）。 */
+    private volatile boolean chatPushEnabled = true;
 
     public void setLogger(Logger l) {
         this.logger = l;
@@ -157,6 +161,30 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     /** 地图显示对象：消息不带坐标时，从它取该台站最后一次画出的位置。 */
     public void setMapDisplay(AprsIsMapDisplay display) {
         this.mapDisplay = display;
+    }
+
+    /** 地图告警图标开关（关掉立即撤掉已有图标）。 */
+    public void setMapIconEnabled(final boolean enabled) {
+        this.mapIconEnabled = enabled;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (enabled) {
+                        syncAlertMarkers();
+                    } else {
+                        removeAllAlertMarkers();
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "map icon toggle failed: " + t.getMessage());
+                }
+            }
+        });
+    }
+
+    /** 消息窗口推送开关。 */
+    public void setChatPushEnabled(boolean enabled) {
+        this.chatPushEnabled = enabled;
     }
 
     // ------------------------------------------------------------------
@@ -477,8 +505,10 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 if (strip == null) {
                     ensureStrip();
                 }
-                // 地图上的告警图标与左下提示用同一份条目，先同步
-                syncAlertMarkers();
+                // 地图上的告警图标与左下提示用同一份条目，先同步（可单独关闭）
+                if (mapIconEnabled) {
+                    syncAlertMarkers();
+                }
                 if (strip == null) {
                     // 挂载失败只记一次，绝不自旋重投（否则 UI 线程会被打满）
                     return;
@@ -529,16 +559,18 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             }
             String uid = alertMarkerUid(e);
             want.add(uid);
-            GeoPoint p = new GeoPoint(e.lat, e.lon);
             Marker m = alertMarkers.get(uid);
             if (m == null) {
                 try {
+                    GeoPoint p = new GeoPoint(e.lat, e.lon);
                     m = new Marker(p, uid);
                     m.setType(ALERT_MARKER_TYPE);
                     m.setTitle(e.call);
                     m.setMetaString("callsign", e.call);
                     m.setMetaBoolean("editable", false);
                     m.setMetaBoolean("movable", false);
+                    // 与 ATAK 自带图标同样的适配标记，避免按原始像素直出
+                    m.setMetaBoolean("adapt_marker_icon", true);
                     m.setTextColor(0xFFFF3B30);
                     Icon ic = sosIcon();
                     if (ic != null) {
@@ -551,24 +583,32 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     Log.w(TAG, "alert marker add failed: " + t.getMessage());
                 }
             } else {
-                m.setPoint(p);
-                m.setTitle(e.call);
+                try {
+                    m.setPoint(new GeoPoint(e.lat, e.lon));
+                    m.setTitle(e.call);
+                } catch (Throwable t) {
+                    Log.w(TAG, "alert marker move failed: " + t.getMessage());
+                }
             }
         }
         // 清理已经不再告警的条目
-        java.util.Iterator<java.util.Map.Entry<String, Marker>> it =
-                alertMarkers.entrySet().iterator();
-        while (it.hasNext()) {
-            java.util.Map.Entry<String, Marker> en = it.next();
-            if (want.contains(en.getKey())) {
-                continue;
+        try {
+            java.util.Iterator<java.util.Map.Entry<String, Marker>> it =
+                    alertMarkers.entrySet().iterator();
+            while (it.hasNext()) {
+                java.util.Map.Entry<String, Marker> en = it.next();
+                if (want.contains(en.getKey())) {
+                    continue;
+                }
+                try {
+                    en.getValue().removeFromGroup();
+                } catch (Throwable t) {
+                    Log.w(TAG, "alert marker remove failed: " + t.getMessage());
+                }
+                it.remove();
             }
-            try {
-                en.getValue().removeFromGroup();
-            } catch (Throwable t) {
-                Log.w(TAG, "alert marker remove failed: " + t.getMessage());
-            }
-            it.remove();
+        } catch (Throwable t) {
+            Log.w(TAG, "alert marker prune failed: " + t.getMessage());
         }
     }
 
@@ -688,7 +728,9 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         // 息屏可见的系统通知；声音走插件自己的通道，通知本身无声（避免双响）。
         postNotification(title, notifyBody);
         // 完整内容进 ATAK 消息窗口（发件人 = APRS 呼号，正文 = 完整报警信息）
-        injectChat(fromCall, chatBody);
+        if (chatPushEnabled) {
+            injectChat(fromCall, chatBody);
+        }
     }
 
     private void startOneBeep() {

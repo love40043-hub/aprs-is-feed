@@ -406,9 +406,36 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(testRow, matchWrap());
 
+        // 地图图标 / 消息窗口推送：出问题时可以单独关掉，便于定位是哪一段引起闪退
+        CheckBox mapIconBox = new CheckBox(pluginContext);
+        mapIconBox.setText("地图叠加告警图标（红底白 SOS）");
+        mapIconBox.setTextColor(0xFFCCCCCC);
+        mapIconBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        mapIconBox.setPadding(0, dp(2), 0, dp(2));
+        mapIconBox.setChecked(AprsIsPrefs.getAlertMapIcon(pluginContext));
+        mapIconBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setAlertMapIcon(checked);
+            }
+        });
+        root.addView(mapIconBox, matchWrap());
+
+        CheckBox chatPushBox = new CheckBox(pluginContext);
+        chatPushBox.setText("告警推进 ATAK 消息窗口");
+        chatPushBox.setTextColor(0xFFCCCCCC);
+        chatPushBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        chatPushBox.setPadding(0, dp(2), 0, dp(2));
+        chatPushBox.setChecked(AprsIsPrefs.getAlertChatPush(pluginContext));
+        chatPushBox.setOnCheckedChangeListener((b, checked) -> {
+            if (manager != null) {
+                manager.setAlertChatPush(checked);
+            }
+        });
+        root.addView(chatPushBox, matchWrap());
+
         TextView alertHint = new TextView(pluginContext);
         alertHint.setText("红色=M7 紧急 / SOS；橙红色=M6 优先。点击提示条目：地图居中并放大到 1 km。"
-                + "M7 收到同台非紧急帧即撤销；SOS 条目 15 分钟后自动消失。");
+                + "M7 收到同台非紧急帧即撤销；告警条目 10 分钟后自动消失（左下角最多显示最新 3 条）。");
         alertHint.setTextColor(0xFF78909C);
         alertHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         alertHint.setPadding(0, dp(2), 0, dp(10));
@@ -601,13 +628,27 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(upper, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Title
+        // Title（右侧小字标注插件版本号，便于真机快速确认装的是哪一版）
+        LinearLayout titleRow = new LinearLayout(pluginContext);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(pluginContext);
         title.setText("APRS 工具");
         title.setTextColor(0xFF00BCD4);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        body.addView(title, matchWrap());
+        titleRow.addView(title);
+        TextView version = new TextView(pluginContext);
+        version.setText(" v" + com.atakmap.plugins.aprsfeed.BuildConfig.PLUGIN_VERSION);
+        version.setTextColor(0xFF90A4AE);
+        version.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.leftMargin = dp(6);
+        vlp.topMargin = dp(6);
+        titleRow.addView(version, vlp);
+        body.addView(titleRow, matchWrap());
 
         TextView subtitle = new TextView(pluginContext);
         subtitle.setText("APRS-IS 网络收发 · 蓝牙电台 KISS TNC · "
