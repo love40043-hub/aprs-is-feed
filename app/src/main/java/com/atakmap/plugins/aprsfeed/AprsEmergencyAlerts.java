@@ -316,7 +316,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
             e.lat = pos[0];
             e.lon = pos[1];
             e.hasPos = true;
-            lastKnown = pos.length > 2 && pos[2] == 1;
+            e.posFromMap = pos.length > 2 && pos[2] == 1;
+            lastKnown = e.posFromMap;
         }
         notifyAdapter();
         emitLog(true, "SOS " + fromCall + " · " + text);
@@ -341,6 +342,7 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                         e.lat = lat;
                         e.lon = lon;
                         e.hasPos = true;
+                        e.posFromMap = false;
                     }
                     e.lastSeen = now;
                     return e;
@@ -391,7 +393,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private double[] lastPosition(String call) {
         AlertEntry a = findAnyPos(call);
         if (a != null) {
-            return new double[]{a.lat, a.lon, 0};
+            // 条目里的坐标如果本身就是地图兜底来的，仍按「地图上次位置」标注
+            return new double[]{a.lat, a.lon, a.posFromMap ? 1 : 0};
         }
         AprsIsMapDisplay d = mapDisplay;
         if (d == null) {
@@ -1186,6 +1189,10 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         double lat = Double.NaN;
         double lon = Double.NaN;
         boolean hasPos;
+        /** 坐标是不是从「地图上该台站上次上报的位置」兜底来的（SOS 文本本身不带坐标）。
+         *  必须记在条目上：否则第二次起先命中本条目的坐标，src 变 0，
+         *  聊天正文就不会再标注「（地图上次位置）」。 */
+        boolean posFromMap;
         String text;
         long firstSeen;
         long lastSeen;
