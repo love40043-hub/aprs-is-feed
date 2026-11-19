@@ -85,11 +85,12 @@ public final class AprsEmergencyAlerts implements MapOverlay {
     private static final String CHAT_CONVERSATION = "APRS 紧急告警";
     /** 地图上叠加的告警图标（独立 marker，不替换站点原有 APRS 符号）。 */
     private static final String ALERT_MARKER_PREFIX = "aprsfeed-alert-";
+    /** 告警 marker 的标记位（用 meta 区分，不再用非法的 CoT 类型串）。 */
     private static final String ALERT_MARKER_TYPE = "aprsfeed-alert";
+    /** 与站点 marker 相同的合法 CoT 类型。 */
+    private static final String ALERT_COT_TYPE = "a-f-G-U-C-I";
     /** 告警图标所在的地图子分组名。 */
     private static final String ALERT_GROUP_NAME = "APRS 紧急告警";
-    /** 告警铃铛图标的目标边长（与站点图标一致，36 px）。 */
-    private static final int ALERT_ICON_PX = 36;
 
     public static final String IDENTIFIER = "APRSFeed.Emergency";
 
@@ -124,8 +125,6 @@ public final class AprsEmergencyAlerts implements MapOverlay {
 
     /** 告警叠加图标：uid → Marker，只在该台站处于告警态且已有坐标时存在。 */
     private final java.util.Map<String, Marker> alertMarkers = new java.util.HashMap<>();
-    /** 缓存的红底白字 SOS 位图（懒加载）。 */
-    private Icon sosBadgeIcon;
     /** 告警图标所在的子分组（懒建）。 */
     private MapGroup alertGroup;
     /** 地图上是否叠加告警图标（设置项，默认开）。关掉后不再往地图里加 marker。 */
@@ -597,18 +596,19 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                 try {
                     GeoPoint p = new GeoPoint(e.lat, e.lon);
                     m = new Marker(p, uid);
-                    m.setType(ALERT_MARKER_TYPE);
+                    // 关键：与站点 marker 用同一个合法 CoT 类型。1.3.6/1.3.7/1.4.1 三次
+                    // GL 崩溃都发生在自定义类型 "aprsfeed-alert" 的 marker 上，站点
+                    // marker 用 a-f-G-U-C-I 从未崩过。
+                    m.setType(ALERT_COT_TYPE);
                     m.setTitle(e.call);
                     m.setMetaString("callsign", e.call);
+                    m.setMetaBoolean(ALERT_MARKER_TYPE, true);
                     m.setMetaBoolean("editable", false);
                     m.setMetaBoolean("movable", false);
-                    // 与站点 marker 完全一致：只给 imageUri，不加 adapt_marker_icon、
-                    // 不调 setSize（1.3.6/1.3.7 的 GL 崩溃就出在这两处）
                     m.setTextColor(0xFFFF3B30);
-                    Icon ic = sosIcon();
-                    if (ic != null) {
-                        m.setIcon(ic);
-                    } else {
+                    // 用 ATAK 官方助手贴图标（它自己给 adapt_marker_icon + encodeBitmap）
+                    IconUtilities.setIcon(context, m, R.drawable.ic_alert_bell, true);
+                    if (m.getIcon() == null) {
                         // 没有图标就不要往地图里放：ATAK 渲染空图标的 marker 会走
                         // 原生 IconPointStyle，参数非法会直接把 GL 线程顶掉。
                         Log.w(TAG, "alert icon unavailable, skip alert marker");
@@ -621,7 +621,8 @@ public final class AprsEmergencyAlerts implements MapOverlay {
                     }
                     g.addItem(m);
                     alertMarkers.put(uid, m);
-                    Log.i(TAG, "alert marker added " + uid);
+                    Log.i(TAG, "alert marker added " + uid + " type=" + m.getType()
+                            + " iconUri=" + m.getIcon().getImageUri(0));
                 } catch (Throwable t) {
                     Log.w(TAG, "alert marker add failed: " + t.getMessage());
                 }
@@ -670,46 +671,6 @@ public final class AprsEmergencyAlerts implements MapOverlay {
         alertMarkers.clear();
     }
 
-    /**
-     * 告警图标：插件内的红色铃铛（ic_alert_bell）。
-     *
-     * <p>走的是站点图标那条已经长期验证过的通路：解码 → 等比缩到 36 px →
-     * {@link IconUtilities#encodeBitmap} → 只设 {@code imageUri}。不调 {@code setSize}，
-     * 也不加 {@code adapt_marker_icon}，与 {@code AprsIsMapDisplay.applyIcon} 完全一致——
-     * 1.3.6/1.3.7 那次 GL 线程崩溃就出在自定义尺寸/适配标记这条分支上。</p>
-     */
-    private Icon sosIcon() {
-        if (sosBadgeIcon != null) {
-            return sosBadgeIcon;
-        }
-        try {
-            Bitmap src = BitmapFactory.decodeResource(context.getResources(),
-                    R.drawable.ic_alert_bell);
-            if (src == null) {
-                Log.w(TAG, "alert bell decode failed");
-                return null;
-            }
-            int srcW = Math.max(1, src.getWidth());
-            int srcH = Math.max(1, src.getHeight());
-            float scale = Math.max((float) ALERT_ICON_PX / srcW, (float) ALERT_ICON_PX / srcH);
-            int outW = Math.max(ALERT_ICON_PX, Math.round(srcW * scale));
-            int outH = Math.max(ALERT_ICON_PX, Math.round(srcH * scale));
-            Bitmap scaled = Bitmap.createScaledBitmap(src, outW, outH, true);
-            String encoded = IconUtilities.encodeBitmap(scaled);
-            if (encoded == null || encoded.isEmpty()) {
-                Log.w(TAG, "alert bell encode failed");
-                return null;
-            }
-            sosBadgeIcon = new Icon.Builder()
-                    .setImageUri(0, encoded)
-                    .build();
-            Log.i(TAG, "alert bell icon " + outW + "x" + outH);
-            return sosBadgeIcon;
-        } catch (Throwable t) {
-            Log.w(TAG, "alert bell icon failed: " + t.getMessage());
-            return null;
-        }
-    }
 
     /** 告警图标放在自己的子分组里（与站点 marker 同一层级），不直接挂到 rootGroup。 */
     private MapGroup ensureAlertGroup() {

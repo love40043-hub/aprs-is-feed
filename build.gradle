@@ -6,7 +6,7 @@
 ////////////////////////////////////////////////////////////////////////////////////
 
 buildscript {
-    ext.PLUGIN_VERSION = "1.4.1"
+    ext.PLUGIN_VERSION = "1.4.2"
 
     // TPP Source Archive Requirements: for ATAK >= 4.2 atak-gradle-takdev must be
     // the latest 2.x (Maven range 2.+ satisfies).
@@ -120,6 +120,7 @@ allprojects {
 task clean(type: Delete) {
     delete rootProject.buildDir
 }
+
 
 
 
