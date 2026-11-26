@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.3.0**（新增「APRS 紧急告警」，详见 [`RELEASE-1.3.0.md`](RELEASE-1.3.0.md)；上一版 1.2.5 见 [`RELEASE-1.2.5.md`](RELEASE-1.2.5.md)）
+- 当前版本：**1.3.1**（修复 Android 12 以下误报「缺少附近设备权限」，详见 [`RELEASE-1.3.1.md`](RELEASE-1.3.1.md)；1.3.0 见 [`RELEASE-1.3.0.md`](RELEASE-1.3.0.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -111,6 +111,56 @@ gradle/takdev/atak-gradle-takdev.jar # takdev 构建插件
 Workflow 已修复可在当前 runner 镜像直接构建：镜像自带 Android SDK、
 `chmod +x gradlew`、只装 `platforms;android-33` + `build-tools;34.0.0`。
 
+## 发行版签名与 TPP 提交
+
+发行版（进 TPP 白名单的那一版）**必须用开发者自己的密钥**签名，不能用 SDK demo 密钥。
+本工程的 release 签名按这个顺序取密钥：
+
+1. 仓库根 `keystore.properties` 存在 → 用里面的 `storeFile` / `storePassword` / `keyAlias` / `keyPassword`（**该文件与 `*.jks` 都在 `.gitignore` 里，不入库**）
+2. 不存在 → 回落到 `app/libs/atak-civ/android_keystore`（`tnttnt` / `wintec_mapping`），只用于调试，保证 CI 与别人 clone 后仍能构建
+
+发行密钥（本机存放，不在仓库里）：
+
+```
+D:\Doubao\APRS-IS-Feed-keys\release-keystore.jks   # PKCS12 / 别名 aprsfeed / RSA 3072 / 10000 天
+D:\Doubao\chats\2026-10-28\new-chat-1\APRS-IS-Feed\keystore.properties   # 口令与路径
+```
+
+TAK.gov 白名单登记用证书指纹（1.3.1 这一版）：
+
+```
+证书主体  CN=BG6KYT, OU=APRS-IS Feed Plugin, O=love40043-hub, L=Zhengzhou, ST=Henan, C=CN
+SHA-256   32:39:FB:F5:6A:04:D2:F4:9F:B8:EF:6D:1D:63:BB:3A:EB:7E:15:A5:33:D7:73:EC:E8:20:F5:BE:E8:49:93:18
+SHA-1     B9:B2:7E:2A:F5:17:D6:9C:98:30:94:A1:4C:B7:CC:E0:29:84:02:0B
+```
+
+> 密钥库一旦丢失就无法给后续版本做覆盖升级，必须连 `keystore.properties` 一起离线备份。
+
+构建与签名：
+
+```bash
+# 1) 有 takrepo 凭据（TPP 官方流水线 / 已接入 ATAK SDK 内网仓库）时，直接出正式发行包
+./gradlew assembleCivRelease
+# 产物：app/build/outputs/apk/civ/release/ATAK-Plugin-APRSFeed-<版本>-<vcs>-5.6.0-civ-release.apk
+
+# 2) 没有 takrepo（本机 / 云端编译拿回来的 APK）时，用脚本重签
+pwsh -File tools/sign-release.ps1 -InputApk <待签名.apk> -OutApk <输出.apk>
+```
+
+`tools/sign-release.ps1` 会自动 zipalign（4 字节）+ apksigner（v1 + v2）+ 打印证书指纹，口令从
+`keystore.properties` 读取，不落在命令行历史里。
+
+本机无 takrepo 凭据时 `assembleCivRelease` 会在 R8 的 `-applymapping <atak.proguard.mapping>`
+这一步失败（缺 ATAK 官方混淆映射）。绕过办法（**仅本机验证用，不要用于正式提交**）：
+
+```powershell
+./gradlew assembleCivRelease -Dorg.gradle.jvmargs="-Xmx2048m -Datak.proguard.mapping=D:/Doubao/tmp/empty-mapping.txt"
+```
+
+TPP 提交顺序：先在 tak.gov 插件门户用上面的 SHA-256 登记证书 / 申请白名单 →
+再把 `APRS-IS-Feed-<版本>-Feed-5.6.0-source-clean.zip` 推进 TPP 源码仓触发云编译 →
+拿回 APK 跑一次 `sign-release.ps1` 重签 → 上传 APK 走白名单审核。
+
 ## 使用说明
 
 ### 1. APRS-IS 接收（基础）
@@ -203,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.3.1 | **修复 Android 12 以下误报「需要附近设备权限」**：`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` 是 API 31 才有的运行时权限，旧代码在 API ≤ 30 上查它恒为 `DENIED`，导致 Android 9 / 10 / 11 用户蓝牙开关和定位都开了、却连不上电台。新增 `BtPerm` 按 `SDK_INT` 分档（≥31 查 `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN`；≤30 查 `BLUETOOTH` + 设备发现查 `ACCESS_FINE_LOCATION` 与系统定位开关；录音统一查 `RECORD_AUDIO`），提示文案按版本区分（API ≤ 30 不再提「附近的设备」这个不存在的开关），改造 `AprsIsManager.startTnc` / `startVoice` 与 `AprsIsDropDownReceiver.refreshBtDevices`；同日把 release 签名改为读取 `keystore.properties`（发行密钥，缺失回落 demo 密钥），新增 `tools/sign-release.ps1` 一键重签 |
 | 1.3.0 | **新增「APRS 紧急告警」**：Mic-E M7 / M6 与 SOS 文本消息（正文前 10 字符）触发；屏幕左下角红字提示层最多叠 3 条 + 地图上报警台站改**红圆白铃铛图标（42×42）**并转红呼号；点击居中并放大到 1 km；M7 / SOS 响 5 声（间隔 1 秒）+ 振动，**节流按呼号各自 3 分钟**，M6 静默；报警音走**媒体通道**，三选（内置双音 / 内置脉冲 / 系统提示音）；告警条目 **10 分钟**自动消失；LOG 红 / 橙着色；完整原文进 ATAK 消息窗口会话；SOS 无坐标时**每条**标注「（地图上次位置）」；修掉会话标题 `<unknown>` 与「只显示一条」（新消息广播改走 ATAK 进程内 `AtakBroadcast`）；面板去掉测试按钮与两个总开关，功能固定开启 |
 | 1.2.5 | **新增「APRS 站点轨迹」**（设置面板开关，**默认关**，打开之前收到的坐标不补画）：把每个站点（呼号 + SSID 整串，`-1` 与 `-7` 各一条线）收到的历次坐标连成实线，RF 与 APRS-IS 两个来源都算；**零门槛**——收到坐标就落点，只有「与上一点相距 <0.5 米」才跳过，不设距离门槛 / 时间门槛 / 跳点闸 / 点数上限，轨迹无独立 TTL，**站点 61 分钟老化消失时轨迹与数据一并删除**；每个站点一条线且各自配色（可用色相 76–164° 与 208–352° 接成一条 232° 连续色域，让开路径连线已用的橙红 / 黄 / 青蓝各 ≥22°；哈希只定起点、不定色带，沿整段按 45° 一档择位，5 站以上按 15° 细扫兜底）；轨迹点临时落盘 `aprsfeed_tracks/<呼号>.csv`，进程重启后接回；轨迹与「RF 路径连线」是两套独立折线与 UID |
 | 1.2.4 | **连线随节点位置实时重画**：任一被这条线引用的台站（源站 / 中间中继 / 末端中继）上报的位置与已画线的对应点相比超过 **3 米**（按真实距离，`NODE_MOVE_THRESHOLD_M`，不受纬度影响），立刻按最新坐标整条重算并重绘，300 ms 节流；解决「车台（末端中继）自己发新信标，引用它的红线终点仍停在旧位置」的问题；**末端中继 → 本机的青蓝点线保留不动**（支持车停高处当临时中继、手台随身走的场景）；重画与终点跟随都不续期 10 分钟老化，线是否过期仍只由源站自己的 RF 包决定；**本机电台自己上报的连线改为黄色**（判据升级为「电台 BSS 里读回的 `aprsCallsign+SSID` 与源呼号整串相等」，读不到时回落登录呼号精确比对，不做基号模糊匹配；首次读回呼号后已画的线立即重判染色）；**本机电台的中继转发副本丢弃**：源呼号是本机电台且路径带 `*` 中继时只记 LOG、不画线不重画，黄线只由蓝牙直收那份维持 |
@@ -214,7 +265,13 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 | 1.1.0 | 新增：N76 蓝牙 KISS TNC 电台接入（RF 信标上地图）、APRS 网关（RF→IS 上传）、语音网关（蓝牙音频双向）、PTT 上方当前信道/频率显示（READ_SETTINGS 实时同步）；KISS 帧独立工作线程处理（多网关全开读链路不阻塞）、换信道实时显示（poke / READ_SETTINGS / 失败退避重试） |
 | 1.0.x | 纯接收型 APRS-IS 位置信标：服务器自定义（IPv6 优先 + IPv4 回退）、登录呼号/Passcode、呼号过滤、标准 APRS 符号图标、断线重连、过期清理 |
 
-## 验证记录（1.2.2 / 1.2.3 / 1.2.4 / 1.2.5，本机）
+## 验证记录（1.2.2 / 1.2.3 / 1.2.4 / 1.2.5 / 1.3.1，本机与真机）
+
+- 1.3.1 蓝牙权限修复实测（2026-11-26，两台真机 + 威诺 VR-N76）：**Android 9** 与 **Android 12** 均通过
+  —— 蓝牙 SPP 连接、信道名称/频率显示、RF 信标上地图、语音网关四项全通；Android 9 上不再出现「附近设备权限」提示
+- 1.3.1 本机编译校验：android-36 `android.jar` + `main.jar` + aapt2 生成 `R.java`，全量 `javac` 通过（110 个 class）
+- 1.3.1 发行版构建（2026-11-26）：`assembleCivRelease` 通过（空映射占位），产物 `versionCode=10301`、`versionName=1.3.1 (b15fe7b1) - [5.6.0]`；
+  `apksigner verify` v1 + v2 通过，证书 SHA-256 与白名单登记值一致；`zipalign -c 4` 通过
 
 - 全量源码对真实 `main.jar` + Android 框架 stub 编译：**EXIT=0**
 - 压缩坐标修复（1.2.1）：旧上限把东经/南半球全部真实压缩台站拒收；用 aprslib 官方库解析真实报文反证标准公式
