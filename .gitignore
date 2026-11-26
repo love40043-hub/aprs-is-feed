@@ -21,6 +21,9 @@ ATAK-CIV-*/
 
 # Signing
 *.keystore
+*.jks
+# Release keystore credentials (path + passwords) — never committed
+keystore.properties
 
 # Build outputs
 app/build/

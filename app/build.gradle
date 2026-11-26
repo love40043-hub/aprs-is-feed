@@ -56,7 +56,17 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // Signing uses the ATAK SDK demo keystore (well-known credentials — not secrets).
+    // 默认用 ATAK SDK demo keystore（公开口令，仅限开发/调试）。
+    // 发行版（TPP 提交）改用开发者自己的 release keystore：口令与路径写在仓库根
+    // keystore.properties（已 gitignore），缺失时自动回落到 demo keystore，
+    // 保证 CI/debug 仍能出包。
+    def releasePropsFile = rootProject.file("keystore.properties")
+    def releaseProps = new Properties()
+    boolean hasReleaseKey = false
+    if (releasePropsFile.exists()) {
+        releasePropsFile.withInputStream { releaseProps.load(it) }
+        hasReleaseKey = releaseProps.getProperty("storeFile") != null
+    }
     signingConfigs {
         debug {
             storeFile resolveAtakSigningKeystore()
@@ -65,10 +75,17 @@ android {
             keyPassword "tnttnt"
         }
         release {
-            storeFile resolveAtakSigningKeystore()
-            storePassword "tnttnt"
-            keyAlias "wintec_mapping"
-            keyPassword "tnttnt"
+            if (hasReleaseKey) {
+                storeFile rootProject.file(releaseProps.getProperty("storeFile"))
+                storePassword releaseProps.getProperty("storePassword")
+                keyAlias releaseProps.getProperty("keyAlias")
+                keyPassword releaseProps.getProperty("keyPassword")
+            } else {
+                storeFile resolveAtakSigningKeystore()
+                storePassword "tnttnt"
+                keyAlias "wintec_mapping"
+                keyPassword "tnttnt"
+            }
         }
     }
 
