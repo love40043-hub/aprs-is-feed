@@ -511,19 +511,14 @@ public final class AprsIsManager {
             return;
         }
         try {
-            // Android 12+ needs the runtime "Nearby devices" permission to open a
-            // Bluetooth socket. ATAK's Permissions helper checks it for us; if it is
-            // missing we stop with a clear LOG line instead of failing silently.
-            try {
-                if (!com.atakmap.app.Permissions.checkPermission(context,
-                        android.Manifest.permission.BLUETOOTH_CONNECT)) {
-                    tncStatus = "需要“附近设备”蓝牙权限";
-                    appendLog("BT TNC: 缺少蓝牙权限 — 请在系统设置 → 应用 → ATAK 中授予“附近设备”后重试");
-                    publishTncStatus();
-                    return;
-                }
-            } catch (Exception ignored) {
-                // Older ATAK / older Android: permission not gated at runtime.
+            // Android 12+ 才需要“附近设备”（BLUETOOTH_CONNECT）运行时权限；
+            // Android 11 及以下该权限不存在，直接查 BLUETOOTH_CONNECT 会永远为 false，
+            // 于是误报“去开附近设备”。统一交给 BtPerm 按版本分档判断。
+            if (!BtPerm.bluetoothReady(context)) {
+                tncStatus = BtPerm.statusHint(context);
+                appendLog("BT TNC: " + BtPerm.hint(context));
+                publishTncStatus();
+                return;
             }
             if (tnc == null) {
                 tnc = new TncBluetoothClient(tncListener);
@@ -1262,18 +1257,16 @@ public final class AprsIsManager {
             return;
         }
         try {
-            if (!com.atakmap.app.Permissions.checkPermission(context,
-                    android.Manifest.permission.BLUETOOTH_CONNECT)) {
-                appendLog("语音网关: 缺少蓝牙权限 — 请在系统设置 → 应用 → ATAK 授予“附近设备”后重试");
+            if (!BtPerm.bluetoothReady(context)) {
+                appendLog("语音网关: " + BtPerm.hint(context));
                 return;
             }
-            if (!com.atakmap.app.Permissions.checkPermission(context,
-                    android.Manifest.permission.RECORD_AUDIO)) {
-                appendLog("语音网关: 缺少录音权限 — 请在系统设置 → 应用 → ATAK 授予“麦克风”后重试");
+            if (!BtPerm.recordAudioGranted(context)) {
+                appendLog("语音网关: 缺少录音权限 — 请在系统设置 → 应用 → ATAK → 权限 中允许“麦克风”后重试");
                 return;
             }
         } catch (Exception ignored) {
-            // Older ATAK / older Android: runtime permission not gated.
+            // 权限查询异常时放行，交给后续实际调用报错
         }
         if (audioClient == null) {
             audioClient = new BluetoothAudioClient(audioListener);

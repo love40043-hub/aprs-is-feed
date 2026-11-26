@@ -1040,7 +1040,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 }
             } catch (SecurityException e) {
                 if (manager != null) {
-                    manager.log("需要“附近设备”蓝牙权限 — 请在系统设置授予 ATAK");
+                    manager.log(BtPerm.hint(pluginContext));
                 }
             }
         }
