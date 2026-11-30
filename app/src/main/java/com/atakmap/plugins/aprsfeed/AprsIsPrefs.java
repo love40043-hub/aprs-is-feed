@@ -537,9 +537,9 @@ public final class AprsIsPrefs {
         set(context, PREF_CHAT_ENABLED, String.valueOf(on));
     }
 
-    /** 仅无网时走 APRS。默认开：有网时这些联系人仍走 ATAK 原生聊天。 */
+    /** 仅无网时走 APRS。默认关：APRS 分组里的联系人无条件走电台，保证行为可预期。 */
     public static boolean getChatOfflineOnly(Context context) {
-        return Boolean.parseBoolean(get(context, PREF_CHAT_OFFLINE_ONLY, "true"));
+        return Boolean.parseBoolean(get(context, PREF_CHAT_OFFLINE_ONLY, "false"));
     }
 
     public static void setChatOfflineOnly(Context context, boolean on) {

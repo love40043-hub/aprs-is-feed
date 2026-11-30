@@ -335,7 +335,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                     }
                 }), matchWrap());
 
-        root.addView(alertBox("仅无网时走 APRS（有网时仍走 ATAK 原生聊天）",
+        root.addView(alertBox("仅无网时走 APRS（默认关：开着更容易测，关着按网络状态自动让路）",
                 AprsIsPrefs.getChatOfflineOnly(pluginContext),
                 (b, c) -> AprsIsPrefs.setChatOfflineOnly(pluginContext, c)), matchWrap());
 
