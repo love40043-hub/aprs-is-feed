@@ -314,6 +314,54 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         showTrackHint.setPadding(0, dp(2), 0, dp(10));
         root.addView(showTrackHint, matchWrap());
 
+        // 离线消息（APRS 短消息，1.3.2）：APRS 台站分组 ↔ ATAK 内置聊天
+        root.addView(buildLabel("离线消息（APRS 短消息）"), matchWrap());
+
+        TextView chatStatusLine = new TextView(pluginContext);
+        chatStatusLine.setTextColor(0xFF80CBC4);
+        chatStatusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        chatStatusLine.setPadding(0, dp(2), 0, dp(6));
+        if (manager != null) {
+            chatStatusLine.setText(manager.chatStatusLine());
+        }
+        root.addView(chatStatusLine, matchWrap());
+
+        root.addView(alertBox("启用离线消息：APRS 台站分组里的联系人走电台",
+                AprsIsPrefs.getChatEnabled(pluginContext),
+                (b, c) -> {
+                    AprsIsPrefs.setChatEnabled(pluginContext, c);
+                    if (manager != null && c) {
+                        manager.installChatBridge();
+                    }
+                }), matchWrap());
+
+        root.addView(alertBox("仅无网时走 APRS（有网时仍走 ATAK 原生聊天）",
+                AprsIsPrefs.getChatOfflineOnly(pluginContext),
+                (b, c) -> AprsIsPrefs.setChatOfflineOnly(pluginContext, c)), matchWrap());
+
+        root.addView(alertBox("实验：AX.25 承载 CoT（测试状态，默认关）",
+                AprsIsPrefs.getAx25CotTest(pluginContext),
+                (b, c) -> AprsIsPrefs.setAx25CotTest(pluginContext, c)), matchWrap());
+
+        Button ax25SelfTest = new Button(pluginContext);
+        ax25SelfTest.setText("AX.25 链路自检（实验）");
+        ax25SelfTest.setTextColor(Color.WHITE);
+        ax25SelfTest.setBackgroundColor(0xFF00695C);
+        ax25SelfTest.setOnClickListener(v -> {
+            if (manager != null) {
+                manager.runAx25SelfTest();
+            }
+        });
+        root.addView(ax25SelfTest, matchWrap());
+
+        TextView chatHint = new TextView(pluginContext);
+        chatHint.setText("入站消息自动建「APRS 台站」分组；出站只看联系人 uid（aprs: 前缀）。"
+                + "自检只发一帧精简 CoT 验证空口，接收侧尚未实现。");
+        chatHint.setTextColor(0xFF78909C);
+        chatHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        chatHint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(chatHint, matchWrap());
+
         // 紧急告警（1.3.0）：Mic-E M7/M6 与 SOS 文本。
         final Context ctx = pluginContext;
         root.addView(buildLabel("紧急告警"), matchWrap());

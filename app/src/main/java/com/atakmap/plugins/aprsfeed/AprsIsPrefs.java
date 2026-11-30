@@ -56,6 +56,13 @@ public final class AprsIsPrefs {
      *  只有用户自己打开后才开始画，打开之前收到的数据不补画。 */
     public static final String PREF_APRSIS_SHOW_TRACK = "aprsfeed_show_track";
     public static final String PREF_APRSIS_STALE_MINUTES = "aprsfeed_stale_minutes";
+    // 离线文本消息（1.3.2）
+    /** 启用 APRS 离线消息：APRS 台站分组里的联系人发消息时走电台短消息。默认开。 */
+    public static final String PREF_CHAT_ENABLED = "aprsfeed_chat_enabled";
+    /** 仅无网时走 APRS：有网/连上服务器时仍走 ATAK 原生聊天。默认开。 */
+    public static final String PREF_CHAT_OFFLINE_ONLY = "aprsfeed_chat_offline_only";
+    /** 实验：AX.25 承载 CoT（测试状态，默认关）。 */
+    public static final String PREF_AX25_COT_TEST = "aprsfeed_ax25_cot_test";
     // 紧急告警（1.3.0）
     public static final String PREF_ALERT_MICE = "aprsfeed_alert_mice";
     public static final String PREF_ALERT_SOS = "aprsfeed_alert_sos";
@@ -519,6 +526,33 @@ public final class AprsIsPrefs {
 
     public static void setFeedPhoneGps(Context context, boolean on) {
         set(context, PREF_APRSIS_FEED_PHONE_GPS, String.valueOf(on));
+    }
+
+    /** APRS 离线消息总开关。默认开：APRS 台站分组里的联系人走电台。 */
+    public static boolean getChatEnabled(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_CHAT_ENABLED, "true"));
+    }
+
+    public static void setChatEnabled(Context context, boolean on) {
+        set(context, PREF_CHAT_ENABLED, String.valueOf(on));
+    }
+
+    /** 仅无网时走 APRS。默认开：有网时这些联系人仍走 ATAK 原生聊天。 */
+    public static boolean getChatOfflineOnly(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_CHAT_OFFLINE_ONLY, "true"));
+    }
+
+    public static void setChatOfflineOnly(Context context, boolean on) {
+        set(context, PREF_CHAT_OFFLINE_ONLY, String.valueOf(on));
+    }
+
+    /** 实验：AX.25 承载 CoT（测试状态）。默认关。 */
+    public static boolean getAx25CotTest(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_AX25_COT_TEST, "false"));
+    }
+
+    public static void setAx25CotTest(Context context, boolean on) {
+        set(context, PREF_AX25_COT_TEST, String.valueOf(on));
     }
 
     /** 显示 APRS 站点轨迹开关。默认关：打开后才开始落点画线。 */

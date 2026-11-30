@@ -1,0 +1,574 @@
+package com.atakmap.plugins.aprsfeed;
+
+import android.content.Context;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import com.atakmap.android.chat.ChatDatabase;
+import com.atakmap.android.chat.ChatManagerMapComponent;
+import com.atakmap.android.contact.Contact;
+import com.atakmap.android.contact.Contacts;
+import com.atakmap.android.contact.GroupContact;
+import com.atakmap.android.contact.IndividualContact;
+import com.atakmap.android.contact.PluginConnector;
+import com.atakmap.android.cot.CotMapComponent;
+import com.atakmap.android.maps.MapView;
+import com.atakmap.comms.CotDispatcher;
+import com.atakmap.coremap.cot.event.CotDetail;
+import com.atakmap.coremap.cot.event.CotEvent;
+import com.atakmap.coremap.cot.event.CotPoint;
+import com.atakmap.coremap.maps.coords.GeoPoint;
+import com.atakmap.coremap.maps.time.CoordinatedTime;
+import com.atakmap.plugins.aprsfeed.ax25.KissEncoder;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 离线文本消息桥（1.3.2）。
+ *
+ * <p>两条链路：</p>
+ * <ul>
+ *   <li>出站：ATAK 内置聊天里发给 {@code aprs:呼号} 联系人的消息 → 标准 APRS 短消息
+ *       {@code :呼号      :正文{序号}} → 蓝牙 KISS TNC 发射。</li>
+ *   <li>入站：电台 RF 收到的 APRS 短消息 → 组 {@code b-t-f} GeoChat CoT → 内部
+ *       {@link CotDispatcher} 注入，ATAK 按正常聊天处理。</li>
+ * </ul>
+ *
+ * <p>每个 APRS 台站建一个固定 uid（{@code aprs:呼号}）的联系人，统一挂在
+ * 「APRS 台站」分组里；分流判据只看 uid 前缀 / connector，不看显示名与分组名。</p>
+ */
+public final class AprsChatBridge {
+
+    private static final String TAG = "APRSFeed.Chat";
+
+    /** APRS 台站联系人 uid 前缀。 */
+    public static final String UID_PREFIX = "aprs:";
+    /** 「APRS 台站」分组 uid（固定，插件重启后靠它认回自己的组）。 */
+    public static final String GROUP_UID = "aprsfeed.stations";
+    public static final String GROUP_NAME = "APRS 台站";
+    /** 联系人上的标记 connector（第二道判据，uid 前缀被改动时兜底）。 */
+    public static final String CONNECTOR_TYPE = "aprs-rf";
+
+    /** 单条 APRS 消息正文上限（规范 67 字节，含消息序号后缀）。 */
+    private static final int MAX_TEXT = 60;
+    /** 未收到 ack 的重传次数与间隔。 */
+    private static final int MAX_RETRY = 3;
+    private static final long RETRY_MS = 20_000L;
+
+    /** KISS 帧发射入口（由 Manager 提供：tnc::sendRawBytes）。 */
+    public interface Sender {
+        boolean sendKiss(byte[] frame);
+    }
+
+    /** 环境信息（由 Manager 提供）。 */
+    public interface Env {
+        /** 当前发信标识（AX.25 地址栏），已做合法性校验。 */
+        String selfStationId();
+
+        /** 是否只在“无网”时才把 ATAK 消息改道到 APRS。 */
+        boolean offlineOnly();
+
+        /** ATAK 是否有可用的网络链路（有网时优先走原生 GeoChat）。 */
+        boolean isOnline();
+
+        void log(String line);
+    }
+
+    private final Context context;
+    private final MapView mapView;
+    private final Sender sender;
+    private final Env env;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private boolean chatListenerRegistered;
+    private int seqCounter = 0;
+
+    /** 待确认消息：key = 呼号|序号。 */
+    private final Map<String, Pending> pending = new LinkedHashMap<>();
+
+    private static final class Pending {
+        final String call;
+        final String text;
+        final int seq;
+        int attempts;
+
+        Pending(String call, String text, int seq) {
+            this.call = call;
+            this.text = text;
+            this.seq = seq;
+        }
+    }
+
+    public AprsChatBridge(Context context, MapView mapView, Sender sender, Env env) {
+        this.context = context;
+        this.mapView = mapView;
+        this.sender = sender;
+        this.env = env;
+    }
+
+    // ---------------------------------------------------------------- 生命周期
+
+    /** 建分组 + 挂聊天监听。可重复调用（幂等）。 */
+    public void install() {
+        ensureGroup();
+        registerChatListener();
+    }
+
+    public void uninstall() {
+        try {
+            ChatManagerMapComponent cm = ChatManagerMapComponent.getInstance();
+            if (cm != null && chatListenerRegistered) {
+                cm.removeChatMessageListener(this::onChatBundle);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "unregister failed: " + t.getMessage());
+        }
+        chatListenerRegistered = false;
+    }
+
+    private void registerChatListener() {
+        if (chatListenerRegistered) {
+            return;
+        }
+        try {
+            ChatManagerMapComponent cm = ChatManagerMapComponent.getInstance();
+            if (cm == null) {
+                // ATAK 聊天组件尚未初始化：5 秒后再来一次（插件早于聊天组件加载时会发生）
+                ui.postDelayed(this::registerChatListener, 5000L);
+                return;
+            }
+            cm.addChatMessageListener(this::onChatBundle);
+            chatListenerRegistered = true;
+            env.log("离线消息：已挂到 ATAK 内置聊天");
+        } catch (Throwable t) {
+            env.log("离线消息：挂接内置聊天失败 — " + t);
+        }
+    }
+
+    // ---------------------------------------------------------------- 联系人分组
+
+    private GroupContact ensureGroup() {
+        try {
+            Contacts contacts = Contacts.getInstance();
+            if (contacts == null) {
+                return null;
+            }
+            Contact existing = contacts.getContactByUuid(GROUP_UID);
+            if (existing instanceof GroupContact) {
+                return (GroupContact) existing;
+            }
+            GroupContact root = contacts.getRootGroup();
+            GroupContact group = new GroupContact(GROUP_UID, GROUP_NAME);
+            if (root != null) {
+                contacts.addContact(root, group);
+            } else {
+                contacts.addContact(group);
+            }
+            return group;
+        } catch (Throwable t) {
+            Log.w(TAG, "ensureGroup failed: " + t.getMessage());
+            return null;
+        }
+    }
+
+    /** 取（或建）该呼号对应的 {@code aprs:呼号} 联系人。 */
+    private IndividualContact station(String call) {
+        try {
+            Contacts contacts = Contacts.getInstance();
+            if (contacts == null) {
+                return null;
+            }
+            String uid = UID_PREFIX + call;
+            Contact existing = contacts.getContactByUuid(uid);
+            if (existing instanceof IndividualContact) {
+                return (IndividualContact) existing;
+            }
+            IndividualContact ic = new IndividualContact(uid, call);
+            try {
+                ic.addConnector(new PluginConnector(CONNECTOR_TYPE));
+            } catch (Throwable ignored) {
+                // connector 只是第二道判据，失败不影响 uid 分流
+            }
+            GroupContact group = ensureGroup();
+            if (group != null) {
+                contacts.addContact(group, ic);
+            } else {
+                contacts.addContact(ic);
+            }
+            env.log("离线消息：新增台站联系人 " + call);
+            return ic;
+        } catch (Throwable t) {
+            Log.w(TAG, "station failed: " + t.getMessage());
+            return null;
+        }
+    }
+
+    // ---------------------------------------------------------------- 出站（ATAK → RF）
+
+    /** ATAK 内置聊天回调：只处理「本机发出」且目标落在 APRS 台站分组里的消息。 */
+    private void onChatBundle(Bundle bundle) {
+        try {
+            if (bundle == null) {
+                return;
+            }
+            String senderUid = bundle.getString("senderUid");
+            String selfUid = selfAtakUid();
+            if (senderUid != null && !senderUid.isEmpty()
+                    && !senderUid.equals(selfUid)) {
+                return; // 别人发来的消息，不参与转发
+            }
+            String message = bundle.getString("message");
+            if (message == null || message.trim().isEmpty()) {
+                return;
+            }
+            List<String> dests = destinations(bundle);
+            int routed = 0;
+            for (String d : dests) {
+                if (d == null) {
+                    continue;
+                }
+                if (!d.startsWith(UID_PREFIX)) {
+                    continue;
+                }
+                String call = AprsStationId.normalize(d.substring(UID_PREFIX.length()));
+                if (!AprsStationId.isValid(call)) {
+                    env.log("离线消息：联系人标识非法 " + d);
+                    continue;
+                }
+                sendText(call, message.trim());
+                routed++;
+            }
+            if (routed > 1) {
+                env.log("离线消息：本次分发给 " + routed + " 个台站（逐条发射）");
+            }
+        } catch (Throwable t) {
+            env.log("离线消息：分流异常 — " + t);
+        }
+    }
+
+    /** 组标准 APRS 短消息并发射；返回是否成功写入电台。 */
+    public boolean sendText(String call, String text) {
+        String self = AprsStationId.normalize(env.selfStationId());
+        if (!AprsStationId.isValid(self)) {
+            env.log("离线消息：发信标识不合法（" + self + "）— 请在设置里填呼号或台站标识");
+            return false;
+        }
+        if (!AprsStationId.isValid(call)) {
+            env.log("离线消息：目标标识不合法（" + call + "）");
+            return false;
+        }
+        if (env.offlineOnly() && env.isOnline()) {
+            env.log("离线消息：当前有网，本条仍走 ATAK 聊天（" + call
+                    + "）；如需强制走电台请关掉“仅无网时走 APRS”");
+            return false;
+        }
+        String body = text == null ? "" : text.trim();
+        if (body.length() > MAX_TEXT) {
+            body = body.substring(0, MAX_TEXT);
+            env.log("离线消息：正文过长已截断到 " + MAX_TEXT + " 字符（APRS 规范 67 字节）");
+        }
+        int seq = nextSeq();
+        String info = buildMessageInfo(call, body, seq);
+        String line = self + ">APRS:" + info;
+        byte[] kiss = KissEncoder.encode(line);
+        if (kiss == null) {
+            env.log("离线消息：组包失败 " + line);
+            return false;
+        }
+        boolean ok = sender != null && sender.sendKiss(kiss);
+        if (!ok) {
+            env.log("离线消息：写入电台失败 — 蓝牙未连接？ " + line);
+            return false;
+        }
+        Pending p = new Pending(call, body, seq);
+        p.attempts = 1;
+        pending.put(key(call, seq), p);
+        env.log("离线 ↓ " + line);
+        scheduleRetry(p, 1);
+        return true;
+    }
+
+    private void scheduleRetry(Pending p, int attempt) {
+        if (attempt >= MAX_RETRY) {
+            return;
+        }
+        ui.postDelayed(() -> {
+            if (!pending.containsKey(key(p.call, p.seq))) {
+                return; // 已收到 ack
+            }
+            String self = AprsStationId.normalize(env.selfStationId());
+            String line = self + ">APRS:" + buildMessageInfo(p.call, p.text, p.seq);
+            byte[] kiss = KissEncoder.encode(line);
+            if (kiss != null && sender != null && sender.sendKiss(kiss)) {
+                p.attempts = attempt + 1;
+                env.log("离线 ↓ 重传 " + p.attempts + "/" + MAX_RETRY + " 序号 " + p.seq);
+                scheduleRetry(p, attempt + 1);
+            }
+        }, RETRY_MS * attempt);
+    }
+
+    /** 组装 APRS 消息 info 段：{@code :ADDRESSEE:text{seq}}，地址补空格到 9 位。 */
+    static String buildMessageInfo(String call, String text, int seq) {
+        StringBuilder addr = new StringBuilder(call);
+        while (addr.length() < 9) {
+            addr.append(' ');
+        }
+        return ":" + addr + ":" + text + "{" + seq;
+    }
+
+    private int nextSeq() {
+        seqCounter++;
+        if (seqCounter > 5) {
+            seqCounter = 1; // APRS 消息序号 1–5 循环
+        }
+        return seqCounter;
+    }
+
+    private String key(String call, int seq) {
+        return call + "|" + seq;
+    }
+
+    // ---------------------------------------------------------------- 入站（RF → ATAK）
+
+    /**
+     * 收到一条 APRS 短消息。
+     *
+     * @param from 源地址（对方呼号）
+     * @param to   目的地址（本机标识或 ALL）
+     * @param text 正文
+     */
+    public void onAprsMessage(String from, String to, String text) {
+        try {
+            String fromCall = AprsStationId.normalize(from);
+            String self = AprsStationId.normalize(env.selfStationId());
+            String addr = AprsStationId.normalize(to);
+            String body = text == null ? "" : text.trim();
+            // 自己呼号发出去的回环帧：只取 ack/rej，不当成收到的消息（防幽灵回声）
+            if (!fromCall.isEmpty() && fromCall.equals(self)) {
+                handleStatus(fromCall, body);
+                return;
+            }
+            if (!addr.isEmpty() && !addr.equals(self) && !"ALL".equals(addr)
+                    && !"BEACON".equals(addr)) {
+                return; // 不是发给我的
+            }
+            if (body.isEmpty()) {
+                return;
+            }
+            String lower = body.toLowerCase(Locale.US);
+            if (lower.startsWith("ack")) {
+                handleStatus(fromCall, body);
+                return;
+            }
+            if (lower.startsWith("rej")) {
+                handleStatus(fromCall, body);
+                return;
+            }
+            if (!AprsStationId.isValid(fromCall)) {
+                return;
+            }
+            station(fromCall);
+            injectChat(fromCall, body);
+        } catch (Throwable t) {
+            env.log("离线消息：入站处理异常 — " + t);
+        }
+    }
+
+    /** 处理 ack / rej（源地址是对方呼号，正文形如 {@code ack1}）。 */
+    private void handleStatus(String fromCall, String body) {
+        String lower = body.toLowerCase(Locale.US);
+        if (!lower.startsWith("ack") && !lower.startsWith("rej")) {
+            return;
+        }
+        int seq = parseSeq(body.substring(3));
+        if (seq <= 0) {
+            return;
+        }
+        Pending p = pending.remove(key(fromCall, seq));
+        if (p != null) {
+            env.log((lower.startsWith("ack") ? "离线 ✔ 已确认 " : "离线 ✖ 被拒绝 ")
+                    + fromCall + " 序号 " + seq);
+        }
+    }
+
+    private static int parseSeq(String tail) {
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < tail.length(); i++) {
+            char c = tail.charAt(i);
+            if (Character.isDigit(c)) {
+                digits.append(c);
+            } else if (digits.length() > 0) {
+                break;
+            }
+        }
+        if (digits.length() == 0) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(digits.toString());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** 把一条 APRS 短消息注入 ATAK 内置聊天（b-t-f GeoChat）。 */
+    private void injectChat(String call, String text) {
+        String uid = UID_PREFIX + call;
+        String convId = uid + "@aprs";
+        String selfUid = selfAtakUid();
+        long now = System.currentTimeMillis();
+
+        CotEvent event = new CotEvent();
+        event.setType("b-t-f");
+        event.setUID("GeoChat." + uid + "." + Long.toHexString(now));
+        event.setHow("h-g-i-g-o");
+        event.setTime(new CoordinatedTime(now));
+        event.setStart(new CoordinatedTime(now));
+        event.setStale(new CoordinatedTime(now + 300_000L));
+
+        GeoPoint self = selfPoint();
+        double lat = self != null ? self.getLatitude() : 0d;
+        double lon = self != null ? self.getLongitude() : 0d;
+        event.setPoint(new CotPoint(lat, lon, 0d, 0d, 0d));
+
+        CotDetail detail = new CotDetail("detail");
+
+        CotDetail chat = new CotDetail("__chat");
+        chat.setAttribute("id", convId);
+        chat.setAttribute("chatroom", call + " (APRS)");
+        chat.setAttribute("senderCallsign", call);
+        chat.setAttribute("groupOwner", "false");
+        chat.setAttribute("parent", convId);
+        detail.addChild(chat);
+
+        CotDetail grp = new CotDetail("chatgrp");
+        grp.setAttribute("id", convId);
+        grp.setAttribute("uid0", uid);
+        grp.setAttribute("uid1", selfUid);
+        detail.addChild(grp);
+
+        CotDetail contact = new CotDetail("contact");
+        contact.setAttribute("callsign", call);
+        detail.addChild(contact);
+
+        CotDetail link = new CotDetail("link");
+        link.setAttribute("uid", uid);
+        link.setAttribute("type", "a-f-G-U-C");
+        link.setAttribute("relation", "p-p");
+        detail.addChild(link);
+
+        CotDetail remarks = new CotDetail("remarks");
+        remarks.setInnerText(text);
+        detail.addChild(remarks);
+
+        // 自定义 detail：给消息打个「经 APRS 电台收到」的标记
+        CotDetail aprs = new CotDetail("aprsfeed");
+        aprs.setAttribute("via", "RF");
+        aprs.setAttribute("station", call);
+        detail.addChild(aprs);
+
+        event.setDetail(detail);
+
+        boolean dispatched = false;
+        try {
+            CotDispatcher dispatcher = CotMapComponent.getInstance().getInternalDispatcher();
+            if (dispatcher != null) {
+                dispatcher.dispatch(event, null);
+                dispatched = true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "dispatch failed: " + t.getMessage());
+        }
+        if (!dispatched) {
+            // 兜底：直接落库（历史可见，但不弹通知）
+            persistFallback(uid, call, convId, selfUid, text, now);
+        }
+        env.log("离线 ↑ 收到 " + call + "：" + text);
+    }
+
+    private void persistFallback(String uid, String call, String convId,
+                                 String selfUid, String text, long now) {
+        try {
+            Bundle b = new Bundle();
+            b.putString("conversationId", convId);
+            b.putString("conversationName", call + " (APRS)");
+            b.putString("messageId", UUID.randomUUID().toString());
+            b.putString("message", text);
+            b.putString("protocol", "GeoChat");
+            b.putString("senderUid", uid);
+            b.putString("senderCallsign", call);
+            b.putString("senderName", call);
+            ArrayList<String> dests = new ArrayList<>();
+            dests.add(selfUid);
+            b.putStringArrayList("destinations", dests);
+            ChatDatabase.getInstance(context).addChat(b);
+        } catch (Throwable t) {
+            env.log("离线消息：兜底落库失败 — " + t);
+        }
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    private String selfAtakUid() {
+        try {
+            if (mapView != null && mapView.getSelfMarker() != null) {
+                return mapView.getSelfMarker().getUID();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private GeoPoint selfPoint() {
+        try {
+            if (mapView != null && mapView.getSelfMarker() != null) {
+                GeoPoint p = mapView.getSelfMarker().getPoint();
+                if (p != null && p.isValid()) {
+                    return p;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** Bundle 里的 destinations 可能是 ArrayList&lt;String&gt; / String[] / 单个 String。 */
+    private static List<String> destinations(Bundle b) {
+        List<String> out = new ArrayList<>();
+        try {
+            Object raw = b.get("destinations");
+            if (raw instanceof ArrayList) {
+                for (Object o : (ArrayList<?>) raw) {
+                    if (o != null) {
+                        out.add(String.valueOf(o));
+                    }
+                }
+            } else if (raw instanceof String[]) {
+                for (String s : (String[]) raw) {
+                    if (s != null) {
+                        out.add(s);
+                    }
+                }
+            } else if (raw instanceof String) {
+                String s = (String) raw;
+                if (!s.isEmpty()) {
+                    for (String part : s.split(",")) {
+                        if (!part.trim().isEmpty()) {
+                            out.add(part.trim());
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "destinations parse: " + t.getMessage());
+        }
+        return out;
+    }
+}

@@ -28,6 +28,10 @@ public final class AprsIsManager {
     private TncBluetoothClient tnc;
     private AprsIsMapDisplay display;
     private AprsEmergencyAlerts alerts;
+    /** 离线文本消息桥（1.3.2）：APRS 台站分组 ↔ ATAK 内置聊天。 */
+    private AprsChatBridge chatBridge;
+    /** 电台 BSS 读回的自有 APRS 呼号（可能为空）。 */
+    private volatile String lastRadioCall = "";
     private volatile boolean running;
     private volatile String lastStatus = "stopped";
     private volatile String tncStatus = "TNC stopped";
@@ -65,6 +69,11 @@ public final class AprsIsManager {
         public void onMessage(String fromCall, String toCall, String text) {
             if (alerts != null) {
                 alerts.onMessage(fromCall, toCall, AprsText.decode(text));
+            }
+            // 离线文本消息（1.3.2）：APRS 短消息 → ATAK 内置聊天
+            AprsChatBridge b = chatBridge;
+            if (b != null) {
+                b.onAprsMessage(fromCall, toCall, text);
             }
         }
 
@@ -118,6 +127,11 @@ public final class AprsIsManager {
         public void onMessage(String fromCall, String toCall, String text) {
             if (alerts != null) {
                 alerts.onMessage(fromCall, toCall, AprsText.decode(text));
+            }
+            // 离线文本消息（1.3.2）：APRS 短消息 → ATAK 内置聊天
+            AprsChatBridge b = chatBridge;
+            if (b != null) {
+                b.onAprsMessage(fromCall, toCall, text);
             }
         }
 
@@ -193,6 +207,111 @@ public final class AprsIsManager {
                 digi = new AprsDigi(call);
             }
         }
+        // 离线文本消息桥（1.3.2）：默认开启（面板可关）。只做「建分组 + 挂内置聊天监听」，
+        // 真正分流发生在用户从 ATAK 聊天里给 aprs: 联系人发消息时。
+        if (AprsIsPrefs.getChatEnabled(context)) {
+            installChatBridge();
+        }
+    }
+
+    /** 建「APRS 台站」分组并挂上 ATAK 内置聊天监听（幂等）。 */
+    public void installChatBridge() {
+        try {
+            if (chatBridge == null) {
+                chatBridge = new AprsChatBridge(context, mapView,
+                        frame -> tnc != null && tnc.sendRawBytes(frame),
+                        new AprsChatBridge.Env() {
+                            @Override
+                            public String selfStationId() {
+                                return AprsIsManager.this.selfStationId();
+                            }
+
+                            @Override
+                            public boolean offlineOnly() {
+                                return AprsIsPrefs.getChatOfflineOnly(context);
+                            }
+
+                            @Override
+                            public boolean isOnline() {
+                                return AprsIsManager.this.networkAvailable();
+                            }
+
+                            @Override
+                            public void log(String line) {
+                                appendLog(line);
+                            }
+                        });
+            }
+            chatBridge.install();
+        } catch (Throwable t) {
+            Log.w(TAG, "installChatBridge failed: " + t.getMessage());
+            appendLog("离线消息：初始化失败 — " + t.getMessage());
+        }
+    }
+
+    /** 当前发信标识：电台 BSS 呼号 → 登录呼号 → ATAK 呼号（全部先过 AX.25 校验）。 */
+    public String selfStationId() {
+        String atakCall = "";
+        try {
+            if (mapView != null && mapView.getSelfMarker() != null) {
+                atakCall = mapView.getSelfMarker().getMetaString("callsign", "");
+            }
+        } catch (Throwable ignored) {
+        }
+        return AprsStationId.resolve(lastRadioCall,
+                AprsIsPrefs.getLoginCall(context), atakCall);
+    }
+
+    /** ATAK 是否有可用的网络链路（用于「仅无网时走 APRS」判断）。 */
+    public boolean networkAvailable() {
+        try {
+            Object svc = context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (svc instanceof android.net.ConnectivityManager) {
+                android.net.NetworkInfo ni =
+                        ((android.net.ConnectivityManager) svc).getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+            }
+        } catch (Throwable ignored) {
+        }
+        // 查不到网络状态时按“有网”处理：宁可走 ATAK 原生聊天，也不误改道到电台
+        return true;
+    }
+
+    /** 面板里的「AX.25 链路自检」按钮（实验特性）。 */
+    public void runAx25SelfTest() {
+        double lat = 0d;
+        double lon = 0d;
+        try {
+            com.atakmap.android.maps.Marker self = mapView != null ? mapView.getSelfMarker() : null;
+            com.atakmap.coremap.maps.coords.GeoPoint p = self != null ? self.getPoint() : null;
+            if (p != null && p.isValid()) {
+                lat = p.getLatitude();
+                lon = p.getLongitude();
+            }
+        } catch (Throwable ignored) {
+        }
+        final String self = selfStationId();
+        final String peer = self;
+        final double flat = lat;
+        final double flon = lon;
+        new Thread(() -> AprsAx25Cot.runSelfTest(
+                frame -> tnc != null && tnc.sendRawBytes(frame),
+                self, peer, flat, flon,
+                new AprsAx25Cot.Logger() {
+                    @Override
+                    public void log(String line) {
+                        appendLog(line);
+                    }
+                }), "APRSFeed-AX25-SelfTest").start();
+    }
+
+    /** 面板显示用：发信标识 + 桥接状态。 */
+    public String chatStatusLine() {
+        String self = selfStationId();
+        String mode = AprsStationId.isStandardCall(self) ? "标准 APRS 呼号"
+                : (self.isEmpty() ? "未配置" : "自定义台站标识（不上传 APRS-IS）");
+        return "发信标识: " + (self.isEmpty() ? "（空）" : self) + " · " + mode
+                + (AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭");
     }
 
     /** True when the manager is running (user pressed Start). */
@@ -607,6 +726,10 @@ public final class AprsIsManager {
             alerts.dispose();
             alerts = null;
         }
+        if (chatBridge != null) {
+            chatBridge.uninstall();
+            chatBridge = null;
+        }
         client = null;
         tnc = null;
     }
@@ -731,6 +854,7 @@ public final class AprsIsManager {
      * 已经画好的线要立刻按新判据重判颜色，所以顺手触发一次全量重判。
      */
     private void onSelfRadioCall(String call) {
+        lastRadioCall = call != null ? call : "";
         if (call == null || call.isEmpty()) {
             appendLog(">>> 电台自有 APRS 呼号：未知（断开时已清空，回落登录呼号判色）");
         } else {
