@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.6.0**（会话内发送改用「聊天库轮询」兜底，不再依赖库回调；面板状态行显示轮询状态，详见 [`RELEASE-1.6.0.md`](RELEASE-1.6.0.md)）
+- 当前版本：**1.6.1**（会话内发送改走 ATAK 的 `connector.plugin` 广播通道（Action=`aprs-rf`），这是 ATAK 给插件留的官方发送出口；1.6.0 的库轮询保留兜底，详见 [`RELEASE-1.6.1.md`](RELEASE-1.6.1.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -253,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.6.1 | **插件通道广播**：注册 `AtakBroadcast` 接收器（Action=`aprs-rf`，extra `MESSAGE`），ATAK 对带 `PluginConnector` 的联系人发送时直接广播并跳过网络投递；状态行加「插件通道已挂/未挂」；库监听注册补 `setAccessible` 并解包 InvocationTargetException 原因 |
 | 1.6.0 | **会话内发送改轮询**：`handleOutgoing` 统一分流；每 2.5s 轮询 `ChatDatabase.getPersistedConversationIds()` / `getHistory()` 抓本机新消息（首轮只建基线，不重发历史）；状态行加「库轮询已开/未开」；空目标准入提示友好化 |
 | 1.5.0 | **旧会话修复**：旧 `aprs:` 联系人改为全表清理；库监听兼容 `aprs:<呼号>` 会话 id；面板新增「打开与目标呼号的会话」按钮（`openConversation(IndividualContact,true)`），保证会话 id = `APRSIS-呼号` |
 | 1.4.0 | **台站联系人长出聊天气泡**：新增 `GeoChatConnector(udp:127.0.0.1:18087)`，ATAK 聊天列表里台站从「插头」变「气泡」、可开单聊；插件起 UDP 监听收 `b-t-f` CoT（`chatgrp@uid0` + `<remarks>`）转 APRS；启动时给已有台站补连接器；与库监听按 `目标\|正文` 3 秒去重 |
@@ -391,3 +392,4 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
   「走过哪、在哪拐弯」的判读。另外去掉跳点闸后，APRS-IS 登录时的 initial 回放与 GPS 冷启动漂移
   会拉出一两条横跨很远的直线，这是预期行为。
 - 1.6.0 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10600`，验签与 `zipalign -c 4` 通过；「会话里发出 → 轮询抓到 → 转 APRS」需真机复测
+- 1.6.1 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10601`，验签与 `zipalign -c 4` 通过；「会话发送 → 插件通道广播 → 电台发射」需真机复测

@@ -390,6 +390,7 @@ public final class AprsIsManager {
         sb.append(AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭");
         if (chatBridge != null) {
             sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");
+            sb.append(" · 插件通道").append(chatBridge.pluginChatReady() ? "已挂" : "未挂");
             sb.append(" · 聊天库监听").append(chatBridge.dbListenerReady() ? "已挂" : "未挂");
             sb.append(" · 库轮询").append(chatBridge.pollReady() ? "已开(2.5s)" : "未开");
         }

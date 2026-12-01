@@ -1,6 +1,8 @@
 package com.atakmap.plugins.aprsfeed;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,6 +16,7 @@ import com.atakmap.android.contact.GroupContact;
 import com.atakmap.android.contact.IndividualContact;
 import com.atakmap.android.contact.PluginConnector;
 import com.atakmap.android.cot.CotMapComponent;
+import com.atakmap.android.ipc.AtakBroadcast;
 import com.atakmap.android.maps.MapView;
 import com.atakmap.comms.CotDispatcher;
 import com.atakmap.android.chat.GeoChatConnector;
@@ -131,6 +134,15 @@ public final class AprsChatBridge {
     /** 聊天库事件探针计数（只记前 20 条，避免刷屏）。 */
     private int dbProbeCount;
 
+    /**
+     * ATAK 的插件通道接收器：联系人带 {@code connector.plugin} 时，
+     * {@code ChatManagerMapComponent.sendMessageToDests} 会直接
+     * {@code sendBroadcast(new Intent(connectionString).putExtra("MESSAGE", msg))}，
+     * 这里把 connectionString = {@link #CONNECTOR_TYPE}（"aprs-rf"）的广播收下来。
+     */
+    private BroadcastReceiver pluginChatRx;
+    private boolean pluginChatReady;
+
     /** 待确认消息：key = 呼号|序号。 */
     private final Map<String, Pending> pending = new LinkedHashMap<>();
 
@@ -167,9 +179,86 @@ public final class AprsChatBridge {
         sweepLegacyContacts();
         registerChatListener();
         registerDbListener();
+        registerPluginChatReceiver();
         startChatSocket();
         retrofitChatConnectors();
         startDbPolling();
+    }
+
+    // --------------------------------------- 插件通道（connector.plugin 广播，1.6.1 主路）
+
+    /**
+     * 注册插件发送接收器。这是 ATAK 给插件准备的「官方发送出口」：
+     * 只要联系人带 {@code PluginConnector}，用户在会话里按发送，
+     * ATAK 就会把消息 Bundle 用该 connector 的 connection string 当 Action 广播出来，
+     * 完全不需要监听聊天库、也不需要 CoT 投递。
+     */
+    private void registerPluginChatReceiver() {
+        if (pluginChatRx != null) {
+            return;
+        }
+        try {
+            pluginChatRx = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context ctx, Intent intent) {
+                    try {
+                        if (intent == null) {
+                            return;
+                        }
+                        Bundle msg = intent.getBundleExtra("MESSAGE");
+                        if (msg == null) {
+                            Object o = intent.getParcelableExtra("MESSAGE");
+                            if (o instanceof Bundle) {
+                                msg = (Bundle) o;
+                            }
+                        }
+                        if (msg == null) {
+                            env.log("离线消息：插件通道收到空消息");
+                            return;
+                        }
+                        String convId = msg.getString("conversationId");
+                        String text = msg.getString("message");
+                        String senderUid = msg.getString("senderUid");
+                        String mid = msg.getString("messageId");
+                        String hint = text == null ? "(空)"
+                                : (text.length() > 12 ? text.substring(0, 12) + "…" : text);
+                        env.log("离线消息：插件通道收到发送请求（会话=" + convId
+                                + " 文本=" + hint + "）");
+                        handleOutgoing(convId, senderUid, text, mid);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "plugin chat rx: " + t.getMessage());
+                        env.log("离线消息：插件通道处理异常 — " + t);
+                    }
+                }
+            };
+            AtakBroadcast.DocumentedIntentFilter filter =
+                    new AtakBroadcast.DocumentedIntentFilter(CONNECTOR_TYPE);
+            AtakBroadcast.getInstance().registerReceiver(pluginChatRx, filter);
+            pluginChatReady = true;
+            env.log("离线消息：插件发送通道已挂（Action=" + CONNECTOR_TYPE + "）");
+        } catch (Throwable t) {
+            pluginChatReady = false;
+            env.log("离线消息：挂插件发送通道失败 — " + t);
+        }
+    }
+
+    private void unregisterPluginChatReceiver() {
+        BroadcastReceiver rx = pluginChatRx;
+        pluginChatRx = null;
+        pluginChatReady = false;
+        if (rx == null) {
+            return;
+        }
+        try {
+            AtakBroadcast.getInstance().unregisterReceiver(rx);
+        } catch (Throwable t) {
+            Log.w(TAG, "plugin chat unregister: " + t.getMessage());
+        }
+    }
+
+    /** 插件发送通道是否真的挂上去了（面板状态行会显示）。 */
+    public boolean pluginChatReady() {
+        return pluginChatReady;
     }
 
     // ------------------------------------------------- 聊天库轮询（1.6.0 兜底）
@@ -357,6 +446,7 @@ public final class AprsChatBridge {
         unregisterDbListener();
         stopChatSocket();
         stopDbPolling();
+        unregisterPluginChatReceiver();
     }
 
     // ------------------------------------------------- 台站联系人的聊天连接器（1.4.0）
@@ -543,8 +633,17 @@ public final class AprsChatBridge {
             };
             Object proxy = java.lang.reflect.Proxy.newProxyInstance(
                     iface.getClassLoader(), new Class<?>[]{iface}, handler);
-            ChatDatabase.class.getMethod("registerChatDatabaseListener", iface)
-                    .invoke(ChatDatabase.getInstance(context), proxy);
+            Object db = ChatDatabase.getInstance(context);
+            java.lang.reflect.Method m = ChatDatabase.class
+                    .getMethod("registerChatDatabaseListener", iface);
+            // 包内可见接口反射调用必须绕过访问检查，否则 InvocationTargetException/IllegalAccess
+            m.setAccessible(true);
+            try {
+                m.invoke(db, proxy);
+            } catch (java.lang.reflect.InvocationTargetException ite) {
+                Throwable cause = ite.getCause();
+                throw new IllegalStateException(String.valueOf(cause), cause);
+            }
             dbListenerIface = iface;
             dbListenerProxy = proxy;
             env.log("离线消息：已挂聊天库监听（会话内发送将走电台）");
