@@ -124,6 +124,18 @@ public final class AprsChatBridge {
     private Thread chatSocketThread;
     private volatile DatagramSocket chatSocket;
     private volatile boolean chatSocketRunning;
+
+    /**
+     * APRS-IS 写连接是 TCP：Android 禁止在主线程做网络 IO，而 sendText 是从 ATAK 的
+     * 广播接收器（主线程）调过来的，直接写会抛 NetworkOnMainThreadException。
+     * 所有 IS 写入都丢给这个单线程执行器，保证顺序、又不占主线程。
+     */
+    private final java.util.concurrent.ExecutorService isSender =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "aprsfeed-is-tx");
+                t.setDaemon(true);
+                return t;
+            });
     /** 抬头：轮询兜底开关与基线状态。 */
     private boolean polling;
     private boolean pollBaselineDone;
@@ -162,9 +174,10 @@ public final class AprsChatBridge {
         final String text;
         final int seq;
         int attempts;
-        /** 本次发送是否走过电台 / APRS-IS（重传只补发当初成功的那几路）。 */
-        boolean rf;
-        boolean net;
+        /** 本次发送是否走过电台 / APRS-IS（重传只补发当初成功的那几路）。
+         *  net 由 IS 写线程置位，主线程的重传要读，故声明 volatile。 */
+        volatile boolean rf;
+        volatile boolean net;
 
         Pending(String call, String text, int seq) {
             this.call = call;
@@ -1147,7 +1160,6 @@ public final class AprsChatBridge {
         int seq = nextSeq();
         String info = buildMessageInfo(call, body, seq);
         boolean rfSent = false;
-        boolean isSent = false;
         boolean isOn = AprsIsPrefs.getChatViaIs(context);
         if (!isOn) {
             env.log("离线消息：网络短信未发 — 面板「网络短信（APRS-IS）」未勾选");
@@ -1169,29 +1181,33 @@ public final class AprsChatBridge {
                 env.log("离线消息：写入电台失败 — 蓝牙未连接？ " + line);
             }
         }
-        // 网络这一路（APRS-IS，源地址用 IS 登录呼号）
-        if (isUsable) {            String line = isCall + ">APRS,TCPIP*:" + info;
-            env.log("网络 ↑ 发送中（源 " + isCall + "）");
-            boolean okIs = false;
-            try {
-                okIs = sender != null && sender.sendIsLine(line);
-            } catch (Throwable t) {
-                env.log("离线消息：网络短信写入异常 — " + t);
-            }
-            if (okIs) {
-                isSent = true;
-                env.log("网络 ↑ " + line);
-            } else {
-                env.log("离线消息：写入 APRS-IS 失败 — 服务器未连接？ " + line);
-            }
-        }
-        if (!rfSent && !isSent) {
-            return false;
-        }
+        // 网络这一路（APRS-IS，源地址用 IS 登录呼号）—— TCP 写入必须离开主线程
         Pending p = new Pending(call, body, seq);
         p.attempts = 1;
         p.rf = rfSent;
-        p.net = isSent;
+        if (isUsable) {
+            final String line = isCall + ">APRS,TCPIP*:" + info;
+            final Pending fp = p;
+            env.log("网络 ↑ 发送中（源 " + isCall + "）");
+            isSender.execute(() -> {
+                boolean ok;
+                try {
+                    ok = sender != null && sender.sendIsLine(line);
+                } catch (Throwable t) {
+                    env.log("离线消息：网络短信写入异常 — " + t);
+                    ok = false;
+                }
+                if (ok) {
+                    fp.net = true;
+                    env.log("网络 ↑ " + line);
+                } else {
+                    env.log("离线消息：写入 APRS-IS 失败 — 服务器未连接？ " + line);
+                }
+            });
+        }
+        if (!rfSent && !isUsable) {
+            return false;
+        }
         pending.put(key(call, seq), p);
         scheduleRetry(p, 1);
         return true;
@@ -1217,10 +1233,22 @@ public final class AprsChatBridge {
                 }
             }
             if (p.net && AprsStationId.isValid(isCall)) {
-                if (sender != null && sender.sendIsLine(isCall + ">APRS,TCPIP*:" + info)) {
-                    any = true;
-                    env.log("网络 ↑ 重传 " + (attempt + 1) + "/" + MAX_RETRY + " 序号 " + p.seq);
-                }
+                final String line = isCall + ">APRS,TCPIP*:" + info;
+                final int n = attempt + 1;
+                final Pending fp = p;
+                isSender.execute(() -> {
+                    boolean ok;
+                    try {
+                        ok = sender != null && sender.sendIsLine(line);
+                    } catch (Throwable t) {
+                        env.log("离线消息：网络重传写入异常 — " + t);
+                        ok = false;
+                    }
+                    if (ok) {
+                        env.log("网络 ↑ 重传 " + n + "/" + MAX_RETRY + " 序号 " + fp.seq);
+                    }
+                });
+                any = true;
             }
             if (any) {
                 p.attempts = attempt + 1;
@@ -1411,13 +1439,21 @@ public final class AprsChatBridge {
         }
         String info = ":" + addr + ":ack" + id;
         if (viaIs) {
-            String line = self + ">APRS,TCPIP*:" + info;
-            boolean ok = sender != null && sender.sendIsLine(line);
-            if (ok) {
-                env.log("网络 ↑ 回 ack " + toCall + " 序号 " + id);
-            } else {
-                env.log("离线消息：网络回 ack 失败 — 服务器未连接？ " + line);
-            }
+            final String isLine = self + ">APRS,TCPIP*:" + info;
+            final String ackTo = toCall;
+            final String ackId = id;
+            isSender.execute(() -> {
+                boolean ok;
+                try {
+                    ok = sender != null && sender.sendIsLine(isLine);
+                } catch (Throwable t) {
+                    ok = false;
+                    env.log("离线消息：网络回 ack 写入异常 — " + t);
+                }
+                if (ok) {
+                    env.log("网络 ↑ 回 ack " + ackTo + " 序号 " + ackId);
+                }
+            });
             return;
         }
         String line = self + ">APRS:" + info;
