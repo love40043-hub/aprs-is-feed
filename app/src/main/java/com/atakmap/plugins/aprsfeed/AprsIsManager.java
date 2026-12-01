@@ -325,9 +325,25 @@ public final class AprsIsManager {
                 }), "APRSFeed-AX25-SelfTest").start();
     }
 
-    /** 面板「离线消息」里的手动发送：不走 ATAK 聊天，直接组 APRS 短消息发出去。 */
-    public void sendAprsText(String call, String text) {
+    /** 面板「打开会话」按钮：直接进与某台站的 ATAK 单聊（会话 id = APRSIS-呼号）。 */
+    public void openStationChat(String call) {
         if (chatBridge == null) {
+            installChatBridge();
+        }
+        if (chatBridge == null) {
+            appendLog("离线消息：聊天桥未就绪，无法打开会话");
+            return;
+        }
+        String c = AprsStationId.normalize(call);
+        if (!AprsStationId.isValid(c)) {
+            appendLog("离线消息：目标标识不合法（" + c + "）");
+            return;
+        }
+        chatBridge.openChat(c);
+    }
+
+    /** 面板「离线消息」里的手动发送：不走 ATAK 聊天，直接组 APRS 短消息发出去。 */
+    public void sendAprsText(String call, String text) {        if (chatBridge == null) {
             installChatBridge();
         }
         if (chatBridge == null) {

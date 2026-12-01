@@ -370,6 +370,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         root.addView(aprsSendBtn, matchWrap());
 
+        // 直接进 ATAK 单聊：联系人在列表里点开的若还是旧 aprs: 会话，ATAK 会
+        // 把收件人当成不存在而丢掉；从这里进，会话 id 一定是 APRSIS-呼号。
+        Button aprsOpenChatBtn = new Button(pluginContext);
+        aprsOpenChatBtn.setText("打开与目标呼号的会话");
+        aprsOpenChatBtn.setTextColor(Color.WHITE);
+        aprsOpenChatBtn.setBackgroundColor(0xFF455A64);
+        aprsOpenChatBtn.setOnClickListener(v -> {
+            if (manager == null) {
+                return;
+            }
+            manager.openStationChat(aprsCallInput.getText().toString().trim());
+        });
+        root.addView(aprsOpenChatBtn, matchWrap());
+
         root.addView(alertBox("启用离线消息：APRS 台站分组里的联系人走电台",
                 AprsIsPrefs.getChatEnabled(pluginContext),
                 (b, c) -> {

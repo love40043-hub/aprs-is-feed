@@ -206,9 +206,16 @@ public final class AprsChatBridge {
                 return;
             }
             java.util.ArrayList<String> legacy = new java.util.ArrayList<>();
-            for (String u : uids) {
-                if (u != null && u.startsWith("aprs:")) {
-                    legacy.add(u);
+            for (Contact c : contacts.getAllContacts()) {
+                if (c != null && c.getUID() != null && c.getUID().startsWith("aprs:")) {
+                    legacy.add(c.getUID());
+                }
+            }
+            if (uids != null) {
+                for (String u : uids) {
+                    if (u != null && u.startsWith("aprs:") && !legacy.contains(u)) {
+                        legacy.add(u);
+                    }
                 }
             }
             for (String u : legacy) {
@@ -489,9 +496,11 @@ public final class AprsChatBridge {
             }
         }
         String body = text.trim();
-        // 一、单聊会话：会话 id 就是台站 uid（APRSIS-<呼号>），直发该台。
-        if (convId.startsWith(UID_PREFIX)) {
-            String call = convId.substring(UID_PREFIX.length());
+        // 一、单聊会话：会话 id 就是台站 uid（APRSIS-<呼号>；1.3.x 遗留的 aprs:<呼号> 也认）。
+        if (convId.startsWith(UID_PREFIX) || convId.startsWith("aprs:")) {
+            String call = AprsStationId.normalize(convId.startsWith(UID_PREFIX)
+                    ? convId.substring(UID_PREFIX.length())
+                    : convId.substring(5));
             if (!AprsStationId.isValid(call)) {
                 return;
             }
@@ -790,6 +799,37 @@ public final class AprsChatBridge {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    /**
+     * 直接打开与某台站的 ATAK 单聊会话（1.5.0）。
+     *
+     * <p>联系人列表里旧的 {@code aprs:呼号} 会话不是新联系人（没有聊天连接器），
+     * 从那里发消息 ATAK 会当成无效收件人丢掉；这个入口保证会话 id 就是
+     * {@code APRSIS-呼号}，发送必然能落到插件手里。</p>
+     */
+    public void openChat(String call) {
+        try {
+            String c = AprsStationId.normalize(call);
+            if (!AprsStationId.isValid(c)) {
+                env.log("离线消息：打开会话的呼号不合法（" + call + "）");
+                return;
+            }
+            IndividualContact ic = station(c);
+            if (ic == null) {
+                env.log("离线消息：建台站联系人失败，无法打开会话（" + c + "）");
+                return;
+            }
+            ChatManagerMapComponent cm = ChatManagerMapComponent.getInstance();
+            if (cm == null) {
+                env.log("离线消息：ATAK 聊天组件未就绪，稍后再试");
+                return;
+            }
+            cm.openConversation(ic, true);
+            env.log("离线消息：已打开与 " + c + " 的会话");
+        } catch (Throwable t) {
+            env.log("离线消息：打开会话失败 — " + t);
+        }
     }
 
     /** 已建联系人的呼号列表（面板下拉/状态用）。 */
