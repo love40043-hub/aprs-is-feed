@@ -16,6 +16,8 @@ import com.atakmap.android.contact.PluginConnector;
 import com.atakmap.android.cot.CotMapComponent;
 import com.atakmap.android.maps.MapView;
 import com.atakmap.comms.CotDispatcher;
+import com.atakmap.android.chat.GeoChatConnector;
+import com.atakmap.comms.NetConnectString;
 import com.atakmap.coremap.cot.event.CotDetail;
 import com.atakmap.coremap.cot.event.CotEvent;
 import com.atakmap.coremap.cot.event.CotPoint;
@@ -23,6 +25,9 @@ import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.coremap.maps.time.CoordinatedTime;
 import com.atakmap.plugins.aprsfeed.ax25.KissEncoder;
 
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,6 +66,8 @@ public final class AprsChatBridge {
     public static final String GROUP_NAME = "APRS 台站";
     /** 联系人上的标记 connector（第二道判据，uid 前缀被改动时兜底）。 */
     public static final String CONNECTOR_TYPE = "aprs-rf";
+    /** 本机聊天端口：台站联系人的 GeoChat 连接器指向这里（1.4.0）。 */
+    public static final int CHAT_PORT = 18087;
 
     /** 单条 APRS 消息正文上限（规范 67 字节，含消息序号后缀）。 */
     private static final int MAX_TEXT = 60;
@@ -103,6 +110,11 @@ public final class AprsChatBridge {
     private final java.util.Set<String> seenChatSends = new java.util.LinkedHashSet<>();
     /** 已收过的入站报文（呼号|序号），重传只回 ack 不再重复注入聊天。 */
     private final java.util.Set<String> seenInbound = new java.util.LinkedHashSet<>();
+    /** 「目标|正文」→ 上次发送时间，用于库监听与 CoT 通道之间的去重。 */
+    private final Map<String, Long> recentChatSend = new LinkedHashMap<>();
+    private Thread chatSocketThread;
+    private volatile DatagramSocket chatSocket;
+    private volatile boolean chatSocketRunning;
     /** 聊天库事件探针计数（只记前 20 条，避免刷屏）。 */
     private int dbProbeCount;
 
@@ -142,6 +154,38 @@ public final class AprsChatBridge {
         sweepLegacyContacts();
         registerChatListener();
         registerDbListener();
+        startChatSocket();
+        retrofitChatConnectors();
+    }
+
+    /** 给「APRS 台站」分组里已有的联系人都补上聊天气泡（1.4.0 迁移旧数据）。 */
+    private void retrofitChatConnectors() {
+        try {
+            GroupContact group = ensureGroup();
+            if (group == null) {
+                return;
+            }
+            Contacts contacts = Contacts.getInstance();
+            java.util.List<String> uids = group.getContactUids();
+            if (uids == null) {
+                return;
+            }
+            int n = 0;
+            for (String u : uids) {
+                Contact c = contacts.getContactByUuid(u);
+                if (c instanceof IndividualContact) {
+                    if (!((IndividualContact) c).hasConnector("connector.geochat")) {
+                        n++;
+                    }
+                    ensureChatConnector((IndividualContact) c);
+                }
+            }
+            if (n > 0) {
+                env.log("离线消息：已给 " + n + " 个台站补上聊天连接器（现在可在会话里发）");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "retrofit failed: " + t.getMessage());
+        }
     }
 
     /**
@@ -192,6 +236,160 @@ public final class AprsChatBridge {
         }
         chatListenerRegistered = false;
         unregisterDbListener();
+        stopChatSocket();
+    }
+
+    // ------------------------------------------------- 台站联系人的聊天连接器（1.4.0）
+
+    /**
+     * 给台站联系人补一个 ATAK 认的 GeoChat 连接器。
+     *
+     * <p>ATAK 的聊天联系人列表按连接器类型决定：只有 {@code connector.plugin}
+     * 的联系人只显示插头图标、点不开单聊；带 {@code connector.geochat} 的才显示
+     * 聊天气泡、允许进会话发送。这里把连接器指向本机 UDP 端口，ATAK 会话里发出的
+     * b-t-f CoT 会直接送到 {@link #startChatSocket()} 起的监听上，由我们转成 APRS。</p>
+     */
+    private void ensureChatConnector(IndividualContact ic) {
+        if (ic == null) {
+            return;
+        }
+        try {
+            if (ic.hasConnector("connector.geochat")) {
+                return;
+            }
+            GeoChatConnector gc = new GeoChatConnector(
+                    new NetConnectString("udp", "127.0.0.1", CHAT_PORT));
+            gc.setCallsign(ic.getName());
+            ic.addConnector(gc);
+        } catch (Throwable t) {
+            Log.w(TAG, "chat connector: " + t.getMessage());
+        }
+    }
+
+    private void startChatSocket() {
+        if (chatSocketThread != null) {
+            return;
+        }
+        chatSocketRunning = true;
+        Thread th = new Thread(() -> {
+            DatagramSocket ds = null;
+            try {
+                ds = new DatagramSocket(CHAT_PORT, InetAddress.getByName("127.0.0.1"));
+                ds.setSoTimeout(1000);
+                chatSocket = ds;
+                byte[] buf = new byte[8192];
+                while (chatSocketRunning) {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    try {
+                        ds.receive(p);
+                    } catch (java.net.SocketTimeoutException e) {
+                        continue;
+                    }
+                    String xml = new String(p.getData(), 0, p.getLength(), "UTF-8");
+                    handleChatCot(xml);
+                }
+            } catch (Throwable t) {
+                env.log("聊天端口 " + CHAT_PORT + " 监听失败 — " + t);
+            } finally {
+                if (ds != null) {
+                    ds.close();
+                }
+            }
+        }, "aprs-chat-socket");
+        th.setDaemon(true);
+        chatSocketThread = th;
+        th.start();
+        env.log("离线消息：已开启本机聊天端口 udp/127.0.0.1:" + CHAT_PORT);
+    }
+
+    private void stopChatSocket() {
+        chatSocketRunning = false;
+        DatagramSocket ds = chatSocket;
+        chatSocket = null;
+        chatSocketThread = null;
+        if (ds != null) {
+            try {
+                ds.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** ATAK 会话里发出的 b-t-f CoT → 取收件人 uid 与正文 → 转 APRS。 */
+    private void handleChatCot(String xml) {
+        if (xml == null || !xml.contains("b-t-f")) {
+            return;
+        }
+        final String remarks = xmlTag(xml, "<remarks>", "</remarks>");
+        final String uid0 = xmlAttr(xml, "uid0=\"");
+        if (remarks == null || remarks.trim().isEmpty()) {
+            return;
+        }
+        ui.post(() -> {
+            String call = stationCall(uid0);
+            if (call == null) {
+                call = stationCall(xmlAttr(xml, "chatroom=\""));
+            }
+            if (call == null) {
+                env.log("离线消息：会话发送的收件人不是台站（" + uid0 + "），忽略");
+                return;
+            }
+            String text = xmlUnescape(remarks).trim();
+            env.log("离线消息：会话发送（CoT 通道）→ 转 APRS（" + call + "）");
+            sendOnce(call, text);
+        });
+    }
+
+    /** 同一目标 + 同一正文在 3 秒内只发一次，避免「库监听」与「CoT 通道」双发。 */
+    private boolean sendOnce(String call, String text) {
+        String k = call + "|" + text;
+        long now = System.currentTimeMillis();
+        synchronized (recentChatSend) {
+            Long last = recentChatSend.get(k);
+            if (last != null && now - last < 3000L) {
+                env.log("离线消息：3 秒内同一句已发过，跳过（" + call + "）");
+                return false;
+            }
+            recentChatSend.put(k, now);
+            if (recentChatSend.size() > 64) {
+                recentChatSend.clear();
+            }
+        }
+        return sendText(call, text, true);
+    }
+
+    private static String xmlTag(String xml, String open, String close) {
+        int a = xml.indexOf(open);
+        if (a < 0) {
+            return null;
+        }
+        int b = xml.indexOf(close, a + open.length());
+        if (b < 0) {
+            return null;
+        }
+        return xml.substring(a + open.length(), b);
+    }
+
+    private static String xmlAttr(String xml, String prefix) {
+        int a = xml.indexOf(prefix);
+        if (a < 0) {
+            return null;
+        }
+        int s = a + prefix.length();
+        int e = xml.indexOf('"', s);
+        if (e < 0) {
+            return null;
+        }
+        return xml.substring(s, e);
+    }
+
+    private static String xmlUnescape(String s) {
+        if (s == null) {
+            return null;
+        }
+        return s.replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&apos;", "'")
+                .replace("&#10;", "\n").replace("&amp;", "&");
     }
 
     // ------------------------------------------------- 会话内发送（聊天库监听）
@@ -298,7 +496,7 @@ public final class AprsChatBridge {
                 return;
             }
             env.log("离线消息：会话内发送 → 转 APRS（" + call + "）");
-            sendText(call, body, true);
+            sendOnce(call, body);
             return;
         }
         // 二、聊天室（「所有聊天室」等）：ATAK 不给插件联系人开单聊，
@@ -306,7 +504,7 @@ public final class AprsChatBridge {
         String[] addr = parseAddressed(body);
         if (addr != null) {
             env.log("离线消息：聊天室发送 → 转 APRS（" + addr[0] + "）");
-            sendText(addr[0], addr[1], true);
+            sendOnce(addr[0], addr[1]);
             return;
         }
         List<String> targets = stationCalls();
@@ -321,7 +519,7 @@ public final class AprsChatBridge {
             if (call.equals(selfCall)) {
                 continue; // 别把话发给自己
             }
-            sendText(call, body, true);
+            sendOnce(call, body);
         }
     }
 
@@ -431,6 +629,7 @@ public final class AprsChatBridge {
                         || old.getName().equals(uid)) {
                     old.setName(call);   // 老版本留下的是 uid 当名字，顺手纠正
                 }
+                ensureChatConnector(old);   // 1.4.0：老联系人也补上聊天气泡
                 return old;
             }
             IndividualContact ic = new IndividualContact(uid, call);
@@ -440,6 +639,7 @@ public final class AprsChatBridge {
             } catch (Throwable ignored) {
                 // connector 只是第二道判据，失败不影响 uid 分流
             }
+            ensureChatConnector(ic);
             GroupContact group = ensureGroup();
             if (group != null) {
                 contacts.addContact(group, ic);

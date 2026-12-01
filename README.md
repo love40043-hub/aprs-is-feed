@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.3.9**（聊天室发送接通：支持 `@呼号 正文` 寻址、无目标时广播台站分组，并回传 ack、入站按序号去重，详见 [`RELEASE-1.3.9.md`](RELEASE-1.3.9.md)）
+- 当前版本：**1.4.0**（台站联系人挂 `GeoChatConnector`（`udp:127.0.0.1:18087`）长出聊天气泡、可在会话里直发；本机 UDP 监听收 b-t-f CoT 转 APRS，与库监听 3 秒去重，详见 [`RELEASE-1.4.0.md`](RELEASE-1.4.0.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -253,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.4.0 | **台站联系人长出聊天气泡**：新增 `GeoChatConnector(udp:127.0.0.1:18087)`，ATAK 聊天列表里台站从「插头」变「气泡」、可开单聊；插件起 UDP 监听收 `b-t-f` CoT（`chatgrp@uid0` + `<remarks>`）转 APRS；启动时给已有台站补连接器；与库监听按 `目标\|正文` 3 秒去重 |
 | 1.3.9 | **聊天室发送接通 + ack 回传**：库监听不再只认 `APRSIS-` 单聊，聊天室消息按 `@呼号 正文` / `呼号: 正文` 寻址，无目标时广播台站分组；入站按 `呼号\|序号` 去重；收到带序号消息自动回 `:ack序号`，消除对端三连重传与三行重复 |
 | 1.3.8 | **会话内发送诊断版**：状态行新增「聊天库监听已挂/未挂」；`onDbChat` 前 20 条事件无条件打印 `聊天库事件：会话=… 发送方=… 文本=…`，用于判断聊天库回调是否存在、ATAK 使用的会话 id 与发送方 uid 实际值。发送逻辑未改 |
 | 1.3.7 | **修「ATAK 联系人会话里发不出、只能用面板保底发」**：反编译确认 `ChatManagerMapComponent` 的 `ChatMessageListener` 只在收到消息时回调（内部方法即 `fireChatMessageReceived`），会话内点击发送根本不经过它。改为反射 + 动态代理注册 `ChatDatabase$ChatDatabaseListener`（包内接口），从 `onConversationChanged(conversationId, bundle)` 中挑出 `conversationId` 以 `APRSIS-` 开头、`senderUid` 为本机、正文非空的条目，按 `messageId` 去重后转成 APRS 短消息发射；`uninstall()` 时注销 |
@@ -285,6 +286,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 - 1.3.7 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10307`，`apksigner verify` 与 `zipalign -c 4` 通过；会话内发送待真机复测
 - 1.3.8 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10308`，`apksigner verify` 与 `zipalign -c 4` 通过；诊断输出待真机复测
 - 1.3.9 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`parseAddressed` 用例实测（`@BG6KYT-7 你好`→BG6KYT-7、`BG6KYT-7: hi`→BG6KYT-7、`测试一下`/`Roger Roger`/`hello world`→null）；`assembleCivRelease` 通过，`versionCode 10309`，验签与 `zipalign -c 4` 通过；真机待复测
+- 1.4.0 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10400`，验签与 `zipalign -c 4` 通过；气泡/CoT 通道需真机复测
 - 1.3.3 本机编译校验（2026-12-01）：全量 `javac`（android-36 `android.jar` + `main.jar` + 桩）EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10303`、`versionName 1.3.3`，`apksigner verify` 与 `zipalign -c 4` 通过
 -
 - 1.3.2 真机实测：待 2026-12-01 用两台设备 + VR-N76 验证（入站注入、出站发射与 ack、非 APRS 联系人零介入、AX.25 自检）
