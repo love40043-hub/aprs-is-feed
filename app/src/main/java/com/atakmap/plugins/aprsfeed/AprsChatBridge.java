@@ -1126,8 +1126,8 @@ public final class AprsChatBridge {
         }
         if (!rfUsable && !isUsable) {
             env.log("离线消息：没有可用的发信呼号（电台 " + (self.isEmpty() ? "空" : self)
-                    + " / 网络 " + (isCall.isEmpty() ? "空" : isCall)
-                    + "）— 请先设好电台呼号或在面板「登录呼号」里填一个");
+                    + " / 网络 " + (isCall.isEmpty() ? "未填" : isCall)
+                    + "）— 请先设好电台呼号，或在设置「呼号（APRS-IS 登录 · APRS 中继呼号）」里填一个");
             return false;
         }
         // 「仅无网时走 APRS」只管电台这一路：有网时不上空口，但仍可走 APRS-IS。
@@ -1148,6 +1148,14 @@ public final class AprsChatBridge {
         String info = buildMessageInfo(call, body, seq);
         boolean rfSent = false;
         boolean isSent = false;
+        boolean isOn = AprsIsPrefs.getChatViaIs(context);
+        if (!isOn) {
+            env.log("离线消息：网络短信未发 — 面板「网络短信（APRS-IS）」未勾选");
+        } else if (!isUsable) {
+            env.log("离线消息：网络短信未发 — IS 登录呼号未填或不是合法呼号（"
+                    + (isCall.isEmpty() ? "空" : isCall)
+                    + "），请在设置「呼号（APRS-IS 登录 · APRS 中继呼号）」里填 BG6KYT 这类呼号");
+        }
         // 电台这一路（AX.25 / KISS）
         if (rfUsable) {
             String line = self + ">APRS:" + info;
@@ -1162,8 +1170,7 @@ public final class AprsChatBridge {
             }
         }
         // 网络这一路（APRS-IS，源地址用 IS 登录呼号）
-        if (isUsable) {
-            String line = isCall + ">APRS,TCPIP*:" + info;
+        if (isUsable) {            String line = isCall + ">APRS,TCPIP*:" + info;
             if (sender != null && sender.sendIsLine(line)) {
                 isSent = true;
                 env.log("网络 ↑ " + line);

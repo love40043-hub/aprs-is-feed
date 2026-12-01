@@ -272,7 +272,9 @@ public final class AprsIsManager {
 
                             @Override
                             public String isLoginCall() {
-                                return AprsIsPrefs.getLoginCall(context);
+                                // 用户实际填的呼号（空则不回落 N0CALL）：网络短信必须用它作源地址，
+                                // 空着就明确不发，而不是拿 N0CALL 去发被服务器拒掉（1.6.5）
+                                return AprsIsPrefs.getLoginCallRaw(context);
                             }
 
                             @Override
@@ -406,11 +408,14 @@ public final class AprsIsManager {
         StringBuilder sb = new StringBuilder();
         sb.append("发信标识: ").append(self.isEmpty() ? "（空）" : self).append(" · ").append(mode);
         sb.append(tncConnected() ? " · 电台已连接" : " · 电台未连接");
-        String isCall = AprsStationId.normalize(AprsIsPrefs.getLoginCall(context));
+        String isCall = AprsStationId.normalize(AprsIsPrefs.getLoginCallRaw(context));
         boolean isChatOn = AprsIsPrefs.getChatViaIs(context);
+        boolean isConnected = client != null && client.isConnected();
         sb.append(" · 网络短信").append(isChatOn ? "已开" : "已关")
-                .append("（IS 呼号 ").append(isCall.isEmpty() ? "空" : isCall)
-                .append(client != null && client.isConnected() ? " 已连）" : " 未连）");
+                .append("（IS 呼号 ").append(isCall.isEmpty() ? "未填" : isCall)
+                .append(isConnected ? " 已连" : " 未连")
+                .append(AprsIsPrefs.getPasscode(context).isEmpty() ? "，校验码空" : "")
+                .append("）");
         sb.append(AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭");
         if (chatBridge != null) {
             sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");

@@ -290,8 +290,17 @@ public final class AprsIsPrefs {
         return s.trim().toUpperCase(Locale.US);
     }
 
-    /** APRS-IS passcode. Empty → login with {@code pass -1} (accepted read-only by many feeds). */
-    public static String getPasscode(Context context) {
+    /**
+     * 用户实际填的登录呼号（原样，空则为空串）。
+     * 与 {@link #getLoginCall} 的区别：这里不回落 N0CALL —— 判断「用户有没有填」必须用它，
+     * 否则 N0CALL 看起来像合法呼号，网络短信会被静默跳过（1.6.5）。
+     */
+    public static String getLoginCallRaw(Context context) {
+        String s = get(context, PREF_APRSIS_LOGIN, "");
+        return s == null ? "" : s.trim().toUpperCase(Locale.US);
+    }
+
+    /** APRS-IS passcode. Empty → login with {@code pass -1} (accepted read-only by many feeds). */    public static String getPasscode(Context context) {
         String s = get(context, PREF_APRSIS_PASSCODE, "");
         return s != null ? s.trim() : "";
     }
