@@ -620,14 +620,54 @@ public final class AprsChatBridge {
         try {
             Class<?> iface = Class.forName("com.atakmap.android.chat.ChatDatabase$ChatDatabaseListener");
             java.lang.reflect.InvocationHandler handler = (proxy, method, args) -> {
+                String name = method.getName();
+                Class<?> rt = method.getReturnType();
                 try {
-                    if ("onConversationChanged".equals(method.getName())
+                    // 关键：Proxy 会被 ATAK 拿去放进 ConcurrentLinkedQueue.contains()，
+                    // 那一步会调 hashCode/equals 并**拆箱**基本类型；返回 null 就直接
+                    // NullPointerException: Expected to unbox a 'boolean' ... （1.6.1 真机就是这么挂的）
+                    if ("equals".equals(name)) {
+                        Object other = (args != null && args.length == 1) ? args[0] : null;
+                        return proxy == other;
+                    }
+                    if ("hashCode".equals(name)) {
+                        return System.identityHashCode(proxy);
+                    }
+                    if ("toString".equals(name)) {
+                        return "APRSFeedChatDbListener@" + System.identityHashCode(proxy);
+                    }
+                    if ("onConversationChanged".equals(name)
                             && args != null && args.length >= 2) {
                         onDbChat(args[0] instanceof String ? (String) args[0] : null,
                                 args[1] instanceof Bundle ? (Bundle) args[1] : null);
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "db listener: " + t.getMessage());
+                }
+                // 其余方法一律按返回类型给默认值，避免任何拆箱 NPE
+                if (rt == boolean.class) {
+                    return false;
+                }
+                if (rt == int.class) {
+                    return 0;
+                }
+                if (rt == long.class) {
+                    return 0L;
+                }
+                if (rt == short.class) {
+                    return (short) 0;
+                }
+                if (rt == byte.class) {
+                    return (byte) 0;
+                }
+                if (rt == char.class) {
+                    return (char) 0;
+                }
+                if (rt == float.class) {
+                    return 0f;
+                }
+                if (rt == double.class) {
+                    return 0d;
                 }
                 return null;
             };
