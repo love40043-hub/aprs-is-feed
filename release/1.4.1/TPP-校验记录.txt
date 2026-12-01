@@ -1,0 +1,5 @@
+TPP 源码包 1.4.1 独立重建校验
+zip SHA-256: 3f7aa4684850257fb626b177eee5fa34adbedd006c60273783dde869c033af3c
+环境: 解压到全新目录, 补 app/libs/atak-civ/main.jar + 测试 keystore 模拟 TPP
+结果: BUILD SUCCESSFUL, versionCode 11401, APK 535567 B, assets 含 APRS-Symbols-APRSdroid.zip
+注: 与本机签名包 535,643 B 差 76 B, 仅因无 .git 时 vcs 标签为 tpc
