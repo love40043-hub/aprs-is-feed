@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.3.7**（修「只能在面板保底发、ATAK 会话里发不出」：`ChatMessageListener` 只在收到消息时回调，改为反射挂 `ChatDatabase` 库变更监听，详见 [`RELEASE-1.3.7.md`](RELEASE-1.3.7.md)）
+- 当前版本：**1.3.8**（会话内发送诊断版：面板显示「聊天库监听已挂/未挂」，聊天库事件打印会话 id 与发送方 uid，详见 [`RELEASE-1.3.8.md`](RELEASE-1.3.8.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -253,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.3.8 | **会话内发送诊断版**：状态行新增「聊天库监听已挂/未挂」；`onDbChat` 前 20 条事件无条件打印 `聊天库事件：会话=… 发送方=… 文本=…`，用于判断聊天库回调是否存在、ATAK 使用的会话 id 与发送方 uid 实际值。发送逻辑未改 |
 | 1.3.7 | **修「ATAK 联系人会话里发不出、只能用面板保底发」**：反编译确认 `ChatManagerMapComponent` 的 `ChatMessageListener` 只在收到消息时回调（内部方法即 `fireChatMessageReceived`），会话内点击发送根本不经过它。改为反射 + 动态代理注册 `ChatDatabase$ChatDatabaseListener`（包内接口），从 `onConversationChanged(conversationId, bundle)` 中挑出 `conversationId` 以 `APRSIS-` 开头、`senderUid` 为本机、正文非空的条目，按 `messageId` 去重后转成 APRS 短消息发射；`uninstall()` 时注销 |
 | 1.3.6 | **修「面板发不出去」与「收到但聊天里不显示」**：`sendText(...,manual)` 让面板手动发送跳过「仅无网时走 APRS」判据；`NOCALL/N0CALL/NIL/NONE/EMPTY` 视为无效发信标识并按「电台 BSS → 登录呼号 → ATAK 呼号」继续回退，全空时状态行明确提示；入站注入改为派发后 `ChatDatabase.getChatMessageFromEventUID` 回查，未落库则 `addChat` 兜底并打印行数；`__chat@parent` 改回 `RootContactGroup`；`TncBluetoothClient` 暴露最近写失败原因，发送失败日志带帧长与异常内容；面板状态行 2 秒自刷新并显示电台连接状态 |
 | 1.3.5 | **修复「中文发出去变问号」与「收到的消息只进所有聊天室」**：`KissEncoder` 的 INFO 段由 ISO_8859_1 改为 UTF-8，正文按 UTF-8 字节截断 60 字节（中文约 20 字），入站按 UTF-8/GBK 还原；`injectChat` 把 `__chat@chatroom` 从「呼号 (APRS)」改成纯呼号 —— ATAK 的 `ChatMessageParser` 用 `Contacts.getFirstContactWithCallsign(chatroom)` 反查联系人来定会话 id，带后缀就查不到、消息被兜底进「所有聊天室」；同时补 `__chat@senderUid`、`parent` 指向台站分组；`onChatBundle` 增加 conversationId 兜底与未命中诊断日志 |
@@ -281,6 +282,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 - 1.3.5 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10305`，`apksigner verify` 与 `zipalign -c 4` 通过；中文编码与会话归属待真机复测
 - 1.3.6 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10306`，`apksigner verify` 与 `zipalign -c 4` 通过；面板发送与入站落库待真机复测
 - 1.3.7 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10307`，`apksigner verify` 与 `zipalign -c 4` 通过；会话内发送待真机复测
+- 1.3.8 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10308`，`apksigner verify` 与 `zipalign -c 4` 通过；诊断输出待真机复测
 - 1.3.3 本机编译校验（2026-12-01）：全量 `javac`（android-36 `android.jar` + `main.jar` + 桩）EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10303`、`versionName 1.3.3`，`apksigner verify` 与 `zipalign -c 4` 通过
 -
 - 1.3.2 真机实测：待 2026-12-01 用两台设备 + VR-N76 验证（入站注入、出站发射与 ack、非 APRS 联系人零介入、AX.25 自检）

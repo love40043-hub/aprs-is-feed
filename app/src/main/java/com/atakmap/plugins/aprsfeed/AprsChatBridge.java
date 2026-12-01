@@ -101,6 +101,8 @@ public final class AprsChatBridge {
     private Class<?> dbListenerIface;
     /** 已转成 APRS 的会话消息 id，防止同一条被重复处理。 */
     private final java.util.Set<String> seenChatSends = new java.util.LinkedHashSet<>();
+    /** 聊天库事件探针计数（只记前 20 条，避免刷屏）。 */
+    private int dbProbeCount;
 
     /** 待确认消息：key = 呼号|序号。 */
     private final Map<String, Pending> pending = new LinkedHashMap<>();
@@ -247,16 +249,31 @@ public final class AprsChatBridge {
         }
     }
 
+    /** 聊天库变更监听是否真的挂上去了（面板状态行会显示）。 */
+    public boolean dbListenerReady() {
+        return dbListenerProxy != null;
+    }
+
     /** 一条消息落进聊天库：只处理「本机在 APRSIS-* 会话里发出的」那些。 */
     private void onDbChat(String convId, Bundle b) {
-        if (b == null || convId == null || !convId.startsWith(UID_PREFIX)) {
+        if (b == null) {
             return;
         }
         String text = b.getString("message");
+        String senderUid = b.getString("senderUid");
+        // 前 20 条事件无条件记一行：用来判断 ATAK 到底有没有把「会话里发出的消息」写进聊天库，
+        // 以及它给会话 id / 发送方 uid 用的是哪个值。
+        if (dbProbeCount < 20) {
+            dbProbeCount++;
+            String hint = text == null ? "(空)" : (text.length() > 12 ? text.substring(0, 12) + "…" : text);
+            env.log("聊天库事件：会话=" + convId + " 发送方=" + senderUid + " 文本=" + hint);
+        }
+        if (convId == null || !convId.startsWith(UID_PREFIX)) {
+            return;
+        }
         if (text == null || text.trim().isEmpty()) {
             return;
         }
-        String senderUid = b.getString("senderUid");
         String self = selfAtakUid();
         // 对方发来的（以及插件兜底补写的）senderUid 都是台站 uid，这里一律放过
         if (senderUid != null && !senderUid.isEmpty() && !senderUid.equals(self)) {

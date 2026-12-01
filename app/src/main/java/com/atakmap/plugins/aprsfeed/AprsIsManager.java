@@ -370,6 +370,7 @@ public final class AprsIsManager {
         sb.append(AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭");
         if (chatBridge != null) {
             sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");
+            sb.append(" · 聊天库监听").append(chatBridge.dbListenerReady() ? "已挂" : "未挂");
         }
         if (self.isEmpty()) {
             sb.append("\n未取得呼号：电台 BSS 回读为空或 NOCALL，请在电台里设呼号，或填面板「登录呼号」");
