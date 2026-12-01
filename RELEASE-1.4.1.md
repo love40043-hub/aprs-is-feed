@@ -53,3 +53,14 @@
 - 签名证书 SHA-256：`3239fbf56a04d2f49fb8ef6d1d63bb3aeb7e15a533d773ece820f5bee8499318`（与 1.4.0 同一把 keystore，可直接覆盖）
 - `zipalign -c 4` 通过；`apksigner verify` 通过（仅两条 `META-INF` 元数据未受签名保护的常规 WARNING）
 - dex 反查：`BG6KYT=0`、`BH6IDD=0`、`N0ABC=5`、`AX.25=0`（`ax25` 仅是内部解析包名，不是被删的那两项功能）
+
+## 六、TPP 源码包
+
+**文件** `APRS-IS-Feed-1.4.1-Feed-5.6.0-source-clean.zip`（约 817,795 B）；SHA-256 以发行目录里 `SHA256SUMS.txt` 记录为准（zip 内也有一份同版本源码，故无法自指哈希）。
+
+- 生成方式改为 `git archive HEAD` 导出**已入库内容**，再剔除 `app/libs/`（ATAK SDK 由 TPP 提供）、`release/`、根目录历史源码包；因此包内不会夹带 `.git`、`build/`、`.takdev/`、`keystore.properties`、本地 SDK 路径依赖之外的杂物。
+- 顶层目录仍是 `APRS-IS-Feed/`（与 1.2.3–1.6.7 历次提交结构一致），内含 `gradlew` + `gradle/wrapper/gradle-wrapper.jar`、`build.gradle`、`settings.gradle`、`app/` 全量源码、`app/src/main/assets/plugin.xml`。
+- **本次修正了一个历史包的隐性缺料**：老做法的 `robocopy /XF *.zip` 连 `app/src/main/assets/APRS-Symbols-APRSdroid.zip`（242,456 B，APRS 图标集）一起排掉了，云端编出的包会缺图标集。1.4.1 的包已把该资产包含在内。
+- **已实测验证**（不是只看大小）：把该 zip 解到全新目录、只补上 `app/libs/atak-civ/main.jar` + 测试 keystore 模拟 TPP 环境，`assembleCivRelease` **BUILD SUCCESSFUL 1m19s**，产物 `versionCode 11401`、`versionName 1.4.1 (tpc) - [5.6.0]`、535,567 B（与本机签名包 535,643 B 差 76 B，差异只来自无 `.git` 时 vcs 标签变 `tpc`），`assets/APRS-Symbols-APRSdroid.zip` 在包内，`BG6KYT=0`、`AX.25=0`。
+- 与本地签名包的 76 B 差异不影响功能；TPP 云端编译后仍需用 `tools/sign-release.ps1` 用发行密钥重签再上传。
+
