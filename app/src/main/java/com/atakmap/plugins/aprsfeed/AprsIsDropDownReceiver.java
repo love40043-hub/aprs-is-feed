@@ -232,10 +232,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         back.setOnClickListener(v -> showMainPanel());
         root.addView(back, matchWrap());
 
-        root.addView(buildLabel("目标呼号（带 SSID，如 BH6IDD-1 / BG6KYT-1）"), matchWrap());
+        root.addView(buildLabel("目标呼号（带 SSID，如 N0ABC-1 / N0ABC-9）"), matchWrap());
         sendCallField = new EditText(pluginContext);
         sendCallField.setTextColor(EDIT_TEXT_COLOR);
-        sendCallField.setHint("目标呼号，如 BH6IDD-1");
+        sendCallField.setHint("目标呼号，如 N0ABC-1");
         sendCallField.setHintTextColor(0xFF78909C);
         sendCallField.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);

@@ -22,8 +22,8 @@
 | 电台 RF | `本机呼号>APRS::目标     :正文{seq` | `KissEncoder` → `Sender.sendKiss` |
 | 网络 IS | `IS登录呼号>APRS,TCPIP*::目标     :正文{seq` | `Sender.sendIsLine` → `AprsIsClient.sendLine` |
 
-- 源地址：RF 用 `selfStationId()`（电台 BSS 呼号，如 `BG6KYT-7`）；
-  网络用 `AprsIsPrefs.getLoginCall()`（如 `BG6KYT`）。两条链路的源地址各自独立，
+- 源地址：RF 用 `selfStationId()`（电台 BSS 呼号，如 `N0ABC-7`）；
+  网络用 `AprsIsPrefs.getLoginCall()`（如 `N0ABC`）。两条链路的源地址各自独立，
   回环判定（自己的帧不当成收到）同时认这两个呼号。
 - 同一 `seq` 两路共用，接收端的 `呼号|序号` 去重能把两路副本合成一条，不会在会话里出现两行。
 - 截断规则不变（UTF-8 67 字节），两路共用同一正文。
@@ -53,7 +53,7 @@
 状态行新增一段：
 
 ```
-· 网络短信已开（IS 呼号 BG6KYT 已连）
+· 网络短信已开（IS 呼号 N0ABC 已连）
 ```
 
 未填登录呼号时显示 `IS 呼号 空`，未连服务器时显示 `未连`。
@@ -77,13 +77,13 @@
 
 ## 装机验证步骤
 
-1. 面板「设置」里的 **呼号（APRS-IS 登录 · APRS 中继呼号）** 填 `BG6KYT`，校验码填对应值；
-   确认状态行出现 `IS 呼号 BG6KYT 已连`。
+1. 面板「设置」里的 **呼号（APRS-IS 登录 · APRS 中继呼号）** 填 `N0ABC`，校验码填对应值；
+   确认状态行出现 `IS 呼号 N0ABC 已连`。
 2. 蓝牙接上电台，状态行应同时有 `电台已连接`。
-3. 打开与 `BG6KYT-1` 的会话，发一句中文。日志应出现**两行**：
+3. 打开与 `N0ABC-1` 的会话，发一句中文。日志应出现**两行**：
    ```
-   离线 ↓ BG6KYT-7>APRS::BG6KYT-1 :测试{41
-   网络 ↑ BG6KYT>APRS,TCPIP*::BG6KYT-1 :测试{41
+   离线 ↓ N0ABC-7>APRS::N0ABC-1 :测试{41
+   网络 ↑ N0ABC>APRS,TCPIP*::N0ABC-1 :测试{41
    ```
 4. 对端（另一台手机）应只看到**一条**消息、并回 ack；本机日志出现
    `网络 ↑ 回 ack ...`（对端从网络来的）或 `离线 ↑ 回 ack ...`（从电台来的）。

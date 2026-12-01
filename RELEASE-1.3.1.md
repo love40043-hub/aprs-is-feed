@@ -51,7 +51,7 @@
 ## 发行版签名
 
 - 密钥库：`D:\Doubao\APRS-IS-Feed-keys\release-keystore.jks`（PKCS12，别名 `aprsfeed`，RSA 3072，有效期 10000 天）
-- 证书主题：`CN=BG6KYT, OU=APRS-IS Feed Plugin, O=love40043-hub, L=Zhengzhou, ST=Henan, C=CN`
+- 证书主题：`CN=N0ABC, OU=APRS-IS Feed Plugin, O=love40043-hub, L=Zhengzhou, ST=Henan, C=CN`
 - SHA-256：`32:39:FB:F5:6A:04:D2:F4:9F:B8:EF:6D:1D:63:BB:3A:EB:7E:15:A5:33:D7:73:EC:E8:20:F5:BE:E8:49:93:18`
 - SHA-1：`B9:B2:7E:2A:F5:17:D6:9C:98:30:94:A1:4C:B7:CC:E0:29:84:02:0B`
 - 口令写在仓库根 `keystore.properties`（未入库），**必须与 jks 一起备份**：丢了这个密钥库，后续版本无法覆盖升级同一个插件。

@@ -330,7 +330,7 @@ public final class AprsIsManager {
         String c = AprsStationId.normalize(call);
         if (!AprsStationId.isValid(c)) {
             appendLog(c == null || c.isEmpty()
-                    ? "离线消息：请先在上面的目标呼号框里填呼号（如 BG6KYT-1），再点打开会话"
+                    ? "离线消息：请先在上面的目标呼号框里填呼号（示例 N0ABC-1），再点打开会话"
                     : "离线消息：目标标识不合法（" + c + "）");
             return;
         }

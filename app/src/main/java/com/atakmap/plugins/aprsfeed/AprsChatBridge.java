@@ -838,7 +838,7 @@ public final class AprsChatBridge {
             return null;
         }
         char sep = s.charAt(i);
-        // 没有 @ 前缀时，只认「呼号: 正文」或带 SSID 的「BG6KYT-7 正文」，
+        // 没有 @ 前缀时，只认「呼号: 正文」或带 SSID 的「N0ABC-7 正文」，
         // 避免把普通英文句子的首词当成呼号
         if (start == 0 && sep != ':' && !call.contains("-")) {
             return null;
@@ -1166,7 +1166,7 @@ public final class AprsChatBridge {
         } else if (!isUsable) {
             env.log("离线消息：网络短信未发 — IS 登录呼号未填或不是合法呼号（"
                     + (isCall.isEmpty() ? "空" : isCall)
-                    + "），请在设置「呼号（APRS-IS 登录 · APRS 中继呼号）」里填 BG6KYT 这类呼号");
+                    + "），请在设置「呼号（APRS-IS 登录 · APRS 中继呼号）」里填 N0ABC 这类呼号");
         }
         // 电台这一路（AX.25 / KISS）
         if (rfUsable) {
