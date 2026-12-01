@@ -56,11 +56,19 @@
 
 ## 六、TPP 源码包
 
-**文件** `APRS-IS-Feed-1.4.1-Feed-5.6.0-source-clean.zip`（约 817,795 B）；SHA-256 以发行目录里 `SHA256SUMS.txt` 记录为准（zip 内也有一份同版本源码，故无法自指哈希）。
+**文件** `APRS-IS-Feed-1.4.1-Feed-5.6.0-source-clean.zip`（773,882 B，按 2026-12-01 清理后的 `main` 重新导出）；SHA-256 以发行目录里 `SHA256SUMS.txt` 记录为准（zip 内也有一份同版本源码，故无法自指哈希）。
 
 - 生成方式改为 `git archive HEAD` 导出**已入库内容**，再剔除 `app/libs/`（ATAK SDK 由 TPP 提供）、`release/`、根目录历史源码包；因此包内不会夹带 `.git`、`build/`、`.takdev/`、`keystore.properties`、本地 SDK 路径依赖之外的杂物。
-- 顶层目录仍是 `APRS-IS-Feed/`（与 1.2.3–1.6.7 历次提交结构一致），内含 `gradlew` + `gradle/wrapper/gradle-wrapper.jar`、`build.gradle`、`settings.gradle`、`app/` 全量源码、`app/src/main/assets/plugin.xml`。
+- 顶层目录仍是 `APRS-IS-Feed/`（与 1.2.3–1.3.1 历次提交结构一致），内含 `gradlew` + `gradle/wrapper/gradle-wrapper.jar`、`build.gradle`、`settings.gradle`、`app/` 全量源码、`app/src/main/assets/plugin.xml`。
 - **本次修正了一个历史包的隐性缺料**：老做法的 `robocopy /XF *.zip` 连 `app/src/main/assets/APRS-Symbols-APRSdroid.zip`（242,456 B，APRS 图标集）一起排掉了，云端编出的包会缺图标集。1.4.1 的包已把该资产包含在内。
-- **已实测验证**（不是只看大小）：把该 zip 解到全新目录、只补上 `app/libs/atak-civ/main.jar` + 测试 keystore 模拟 TPP 环境，`assembleCivRelease` **BUILD SUCCESSFUL 1m19s**，产物 `versionCode 11401`、`versionName 1.4.1 (tpc) - [5.6.0]`、535,567 B（与本机签名包 535,643 B 差 76 B，差异只来自无 `.git` 时 vcs 标签变 `tpc`），`assets/APRS-Symbols-APRSdroid.zip` 在包内，`BG6KYT=0`、`AX.25=0`。
+- **已实测验证**（不是只看大小）：把该 zip 解到全新目录、只补上 `app/libs/atak-civ/main.jar` + 测试 keystore 模拟 TPP 环境，`assembleCivRelease` **BUILD SUCCESSFUL 1m26s**，产物 `versionCode 11401`、`versionName 1.4.1 (tpc) - [5.6.0]`、535,567 B（与本机签名包 535,643 B 差 76 B，差异只来自无 `.git` 时 vcs 标签变 `tpc`），`assets/APRS-Symbols-APRSdroid.zip` 在包内，`BG6KYT=0`、`N0ABC=5`、`AX.25=0`。
 - 与本地签名包的 76 B 差异不影响功能；TPP 云端编译后仍需用 `tools/sign-release.ps1` 用发行密钥重签再上传。
+
+## 七、仓库清理与 tag 备份（2026-12-01）
+
+- 删除 `release/1.3.2`–`release/1.3.9`、`release/1.4.0`（旧编号）、`release/1.5.0`、`release/1.6.0`–`release/1.6.7` 及其 APK / 源码包 / RELEASE 说明 / 校验和，共 106 个已入库文件；README 中这些版本的历史条目与验证记录一并移除。
+- 保留 `release/1.3.1` 及更早版本、`release/1.4.0-clean`、`release/1.4.1`。
+- 删除本地与远端标签 `v1.3.2`–`v1.3.9`、`v1.4.0`、`v1.5.0`、`v1.6.0`–`v1.6.7`；`v1.4.1` 重新指向包含本说明与 TPP 源码包的提交，作为 TPP 代码的备份锚点。
+- 只在当前分支删除，Git 历史里仍可检索旧文件；未做历史重写。
+
 
