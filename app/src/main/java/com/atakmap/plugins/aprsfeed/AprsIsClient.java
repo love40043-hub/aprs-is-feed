@@ -45,6 +45,15 @@ public final class AprsIsClient {
         default void onMessage(String fromCall, String toCall, String text) {
         }
 
+        /**
+         * 同上，但带上报文序号 {@code messageId}（1.3.9 起用于回 ack 与去重）。
+         * 默认实现退回到 {@link #onMessage}，不关心的监听者无需改写。
+         */
+        default void onMessageWithId(String fromCall, String toCall, String text,
+                                     String messageId) {
+            onMessage(fromCall, toCall, text);
+        }
+
         /** Mic-E message code for any Mic-E packet (0=M0 … 7=M7, emergency alerting). */
         default void onMicEEmergency(String sourceCall, int status, double lat,
                                      double lon, String comment) {

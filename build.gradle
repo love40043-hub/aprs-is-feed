@@ -6,7 +6,7 @@
 ////////////////////////////////////////////////////////////////////////////////////
 
 buildscript {
-    ext.PLUGIN_VERSION = "1.3.8"
+    ext.PLUGIN_VERSION = "1.3.9"
 
     // TPP Source Archive Requirements: for ATAK >= 4.2 atak-gradle-takdev must be
     // the latest 2.x (Maven range 2.+ satisfies).

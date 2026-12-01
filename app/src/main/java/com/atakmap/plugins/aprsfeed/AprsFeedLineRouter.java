@@ -39,7 +39,8 @@ public final class AprsFeedLineRouter {
             // the emergency engine can screen SOS/MAYDAY/... payloads.
             AprsParser.AprsMessage msg = parseMessageLine(line);
             if (msg != null && msg.message != null) {
-                listener.onMessage(msg.fromCallsign, msg.toCallsign, msg.message);
+                listener.onMessageWithId(msg.fromCallsign, msg.toCallsign, msg.message,
+                        msg.messageId);
             }
             return;
         }

@@ -66,14 +66,15 @@ public final class AprsIsManager {
         }
 
         @Override
-        public void onMessage(String fromCall, String toCall, String text) {
+        public void onMessageWithId(String fromCall, String toCall, String text,
+                                    String messageId) {
             if (alerts != null) {
                 alerts.onMessage(fromCall, toCall, AprsText.decode(text));
             }
             // 离线文本消息（1.3.2）：APRS 短消息 → ATAK 内置聊天
             AprsChatBridge b = chatBridge;
             if (b != null) {
-                b.onAprsMessage(fromCall, toCall, text);
+                b.onAprsMessage(fromCall, toCall, text, messageId);
             }
         }
 
@@ -130,14 +131,15 @@ public final class AprsIsManager {
         }
 
         @Override
-        public void onMessage(String fromCall, String toCall, String text) {
+        public void onMessageWithId(String fromCall, String toCall, String text,
+                                    String messageId) {
             if (alerts != null) {
                 alerts.onMessage(fromCall, toCall, AprsText.decode(text));
             }
             // 离线文本消息（1.3.2）：APRS 短消息 → ATAK 内置聊天
             AprsChatBridge b = chatBridge;
             if (b != null) {
-                b.onAprsMessage(fromCall, toCall, text);
+                b.onAprsMessage(fromCall, toCall, text, messageId);
             }
         }
 

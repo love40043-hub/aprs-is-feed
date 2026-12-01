@@ -101,6 +101,8 @@ public final class AprsChatBridge {
     private Class<?> dbListenerIface;
     /** 已转成 APRS 的会话消息 id，防止同一条被重复处理。 */
     private final java.util.Set<String> seenChatSends = new java.util.LinkedHashSet<>();
+    /** 已收过的入站报文（呼号|序号），重传只回 ack 不再重复注入聊天。 */
+    private final java.util.Set<String> seenInbound = new java.util.LinkedHashSet<>();
     /** 聊天库事件探针计数（只记前 20 条，避免刷屏）。 */
     private int dbProbeCount;
 
@@ -268,19 +270,12 @@ public final class AprsChatBridge {
             String hint = text == null ? "(空)" : (text.length() > 12 ? text.substring(0, 12) + "…" : text);
             env.log("聊天库事件：会话=" + convId + " 发送方=" + senderUid + " 文本=" + hint);
         }
-        if (convId == null || !convId.startsWith(UID_PREFIX)) {
-            return;
-        }
-        if (text == null || text.trim().isEmpty()) {
+        if (convId == null || text == null || text.trim().isEmpty()) {
             return;
         }
         String self = selfAtakUid();
         // 对方发来的（以及插件兜底补写的）senderUid 都是台站 uid，这里一律放过
         if (senderUid != null && !senderUid.isEmpty() && !senderUid.equals(self)) {
-            return;
-        }
-        String call = convId.substring(UID_PREFIX.length());
-        if (!AprsStationId.isValid(call)) {
             return;
         }
         String mid = b.getString("messageId");
@@ -295,8 +290,82 @@ public final class AprsChatBridge {
                 }
             }
         }
-        env.log("离线消息：会话内发送 → 转 APRS（" + call + "）");
-        sendText(call, text.trim());
+        String body = text.trim();
+        // 一、单聊会话：会话 id 就是台站 uid（APRSIS-<呼号>），直发该台。
+        if (convId.startsWith(UID_PREFIX)) {
+            String call = convId.substring(UID_PREFIX.length());
+            if (!AprsStationId.isValid(call)) {
+                return;
+            }
+            env.log("离线消息：会话内发送 → 转 APRS（" + call + "）");
+            sendText(call, body, true);
+            return;
+        }
+        // 二、聊天室（「所有聊天室」等）：ATAK 不给插件联系人开单聊，
+        //     所以这里按“@呼号 正文 / 呼号: 正文”寻址，没写目标则向全部台站广播。
+        String[] addr = parseAddressed(body);
+        if (addr != null) {
+            env.log("离线消息：聊天室发送 → 转 APRS（" + addr[0] + "）");
+            sendText(addr[0], addr[1], true);
+            return;
+        }
+        List<String> targets = stationCalls();
+        if (targets.isEmpty()) {
+            env.log("离线消息：聊天室发送未带目标（会话 " + convId + "）— 台站分组为空；" +
+                    "请用“@呼号 正文”指定目标");
+            return;
+        }
+        env.log("离线消息：聊天室发送 → 广播全部台站 " + targets);
+        String selfCall = AprsStationId.normalize(env.selfStationId());
+        for (String call : targets) {
+            if (call.equals(selfCall)) {
+                continue; // 别把话发给自己
+            }
+            sendText(call, body, true);
+        }
+    }
+
+    /**
+     * 解析「@呼号 正文」或「呼号: 正文」寻址前缀。
+     *
+     * @return {呼号, 正文}；没有前缀时返回 {@code null}
+     */
+    static String[] parseAddressed(String text) {
+        if (text == null) {
+            return null;
+        }
+        String s = text.trim();
+        int start = s.startsWith("@") ? 1 : 0;
+        int i = start;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (Character.isLetterOrDigit(c) || c == '-') {
+                i++;
+            } else {
+                break;
+            }
+        }
+        if (i == start || i >= s.length()) {
+            return null;
+        }
+        String call = AprsStationId.normalize(s.substring(start, i));
+        if (!AprsStationId.isValid(call)) {
+            return null;
+        }
+        char sep = s.charAt(i);
+        // 没有 @ 前缀时，只认「呼号: 正文」或带 SSID 的「BG6KYT-7 正文」，
+        // 避免把普通英文句子的首词当成呼号
+        if (start == 0 && sep != ':' && !call.contains("-")) {
+            return null;
+        }
+        if (sep != ':' && sep != ' ' && sep != '，' && sep != ',') {
+            return null;
+        }
+        String body = s.substring(i + 1).trim();
+        if (body.isEmpty()) {
+            return null;
+        }
+        return new String[]{call, body};
     }
 
     private void registerChatListener() {
@@ -673,14 +742,24 @@ public final class AprsChatBridge {
      * @param text 正文
      */
     public void onAprsMessage(String from, String to, String text) {
+        onAprsMessage(from, to, text, null);
+    }
+
+    /**
+     * 收到一条 APRS 短消息（带报文序号）。
+     *
+     * @param messageId 报文尾部的 {@code {序号} 内容（没有则为 null）
+     */
+    public void onAprsMessage(String from, String to, String text, String messageId) {
         // 建联系人、注入 CoT 都碰 ATAK 的 UI 侧对象，统一丢主线程处理
         final String f = from;
         final String t = to;
         final String x = text;
-        ui.post(() -> handleAprsMessage(f, t, x));
+        final String mid = messageId;
+        ui.post(() -> handleAprsMessage(f, t, x, mid));
     }
 
-    private void handleAprsMessage(String from, String to, String text) {
+    private void handleAprsMessage(String from, String to, String text, String messageId) {
         try {
             String fromCall = AprsStationId.normalize(from);
             String self = AprsStationId.normalize(env.selfStationId());
@@ -711,10 +790,57 @@ public final class AprsChatBridge {
                 return;
             }
             station(fromCall);
+            // 报文序号有值：同一条只注入一次，对端的 20s/40s 重传只补 ack，
+            // 不会在会话里变成三行一样的字。
+            String id = messageId == null ? "" : messageId.trim();
+            if (!id.isEmpty()) {
+                String dedupeKey = fromCall + "|" + id;
+                synchronized (seenInbound) {
+                    if (!seenInbound.add(dedupeKey)) {
+                        env.log("离线消息：重传已忽略（" + fromCall + " 序号 " + id + "）");
+                        sendAck(fromCall, id);
+                        return;
+                    }
+                    if (seenInbound.size() > 64) {
+                        seenInbound.clear();
+                        seenInbound.add(dedupeKey);
+                    }
+                }
+            }
             // 报文按字节透传上来（Latin-1），交给 ATAK 前还原 UTF-8 / GBK 中文
             injectChat(fromCall, AprsText.decode(body));
+            if (!id.isEmpty()) {
+                sendAck(fromCall, id);
+            }
         } catch (Throwable t) {
             env.log("离线消息：入站处理异常 — " + t);
+        }
+    }
+
+    /**
+     * 回一条 APRS ack：{@code 本机>APRS::对方     :ack序号}。
+     * 不走 sendText（不建重传项），直接在电台写一帧。
+     */
+    private void sendAck(String toCall, String id) {
+        String self = AprsStationId.normalize(env.selfStationId());
+        if (!AprsStationId.isValid(self) || !AprsStationId.isValid(toCall)) {
+            return;
+        }
+        StringBuilder addr = new StringBuilder(toCall);
+        while (addr.length() < 9) {
+            addr.append(' ');
+        }
+        String line = self + ">APRS:" + ":" + addr + ":ack" + id;
+        byte[] kiss = KissEncoder.encode(line);
+        if (kiss == null) {
+            env.log("离线消息：回 ack 组包失败 " + line);
+            return;
+        }
+        boolean ok = sender != null && sender.sendKiss(kiss);
+        if (ok) {
+            env.log("离线 ↑ 回 ack " + toCall + " 序号 " + id);
+        } else {
+            env.log("离线消息：回 ack 写入电台失败 — 蓝牙未连接？ " + line);
         }
     }
 
