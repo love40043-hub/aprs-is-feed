@@ -54,6 +54,12 @@ public final class TncBluetoothClient {
     private volatile boolean connected;
     private volatile BluetoothSocket socket;
     private volatile OutputStream out;
+    /** 最近一次写失败的原因（面板 LOG 里带上，便于区分「未连接」与「socket 异常」）。 */
+    private volatile String lastWriteError = "";
+
+    public String getLastWriteError() {
+        return lastWriteError;
+    }
 
     /** Uplink hook: a decoded radio frame is offered for RF→IS forwarding. */
     public interface UplinkSender {
@@ -102,15 +108,18 @@ public final class TncBluetoothClient {
     public boolean sendRawBytes(byte[] data) {
         OutputStream o = out;
         if (o == null || data == null || data.length == 0) {
+            lastWriteError = data == null || data.length == 0 ? "空帧" : "输出流为空（未连接）";
             return false;
         }
         synchronized (o) {
             try {
                 o.write(data);
                 o.flush();
+                lastWriteError = "";
                 return true;
             } catch (IOException e) {
-                Log.w(TAG, "sendRawBytes failed: " + e.getMessage());
+                lastWriteError = e.getClass().getSimpleName() + ": " + e.getMessage();
+                Log.w(TAG, "sendRawBytes failed: " + lastWriteError);
                 return false;
             }
         }

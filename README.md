@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.3.5**（修「中文变问号」与「收到的消息只进所有聊天室、不进对应呼号会话」：KISS 信息段改 UTF-8 编码、会话 `chatroom` 改为纯呼号并补 `senderUid`，详见 [`RELEASE-1.3.5.md`](RELEASE-1.3.5.md)；1.3.4 见 [`RELEASE-1.3.4.md`](RELEASE-1.3.4.md)）
+- 当前版本：**1.3.6**（修「面板发送被联网判据拦截」「NOCALL 当呼号发」「派发成功但未落库」与 `parent` 字段；详见 [`RELEASE-1.3.6.md`](RELEASE-1.3.6.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -253,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.3.6 | **修「面板发不出去」与「收到但聊天里不显示」**：`sendText(...,manual)` 让面板手动发送跳过「仅无网时走 APRS」判据；`NOCALL/N0CALL/NIL/NONE/EMPTY` 视为无效发信标识并按「电台 BSS → 登录呼号 → ATAK 呼号」继续回退，全空时状态行明确提示；入站注入改为派发后 `ChatDatabase.getChatMessageFromEventUID` 回查，未落库则 `addChat` 兜底并打印行数；`__chat@parent` 改回 `RootContactGroup`；`TncBluetoothClient` 暴露最近写失败原因，发送失败日志带帧长与异常内容；面板状态行 2 秒自刷新并显示电台连接状态 |
 | 1.3.5 | **修复「中文发出去变问号」与「收到的消息只进所有聊天室」**：`KissEncoder` 的 INFO 段由 ISO_8859_1 改为 UTF-8，正文按 UTF-8 字节截断 60 字节（中文约 20 字），入站按 UTF-8/GBK 还原；`injectChat` 把 `__chat@chatroom` 从「呼号 (APRS)」改成纯呼号 —— ATAK 的 `ChatMessageParser` 用 `Contacts.getFirstContactWithCallsign(chatroom)` 反查联系人来定会话 id，带后缀就查不到、消息被兜底进「所有聊天室」；同时补 `__chat@senderUid`、`parent` 指向台站分组；`onChatBundle` 增加 conversationId 兜底与未命中诊断日志 |
 | 1.3.4 | **修复「台站联系人点不开、发不了消息」**：1.3.3 的联系人 uid 是自造的 `aprs:<呼号>`，与地图标记 `APRSIS-<呼号>` 对不上，ATAK 认不出位置，行点开无反应、也没有会话入口；名字还回退成 uid 显示。改为 uid 与标记同源 `APRSIS-<呼号>`（点联系人即选中地图台站，会话/详情可打开），`setName(呼号)` 显式命名并纠正老条目，`install()` 清理遗留 `aprs:` 联系人；分流判据扩为三档（`APRSIS-` 前缀 / 旧 `aprs:` 前缀 / `aprs-rf` connector），入站会话 id 直接用联系人 uid；面板新增「发送 APRS 短消息」手动入口（目标呼号 + 内容），联系人点不开时也能发 |
 | 1.3.3 | **修复「地图上已有对方呼号、联系人列表里没有」**：1.3.2 只在收到对方的 APRS 短消息时才建 `aprs:` 联系人，只收到信标时列表为空、没法主动发起第一条消息。改为 RF 收到该台站的任何位置/信标即建进「APRS 台站」分组（`AprsChatBridge.onRadioStation`，内存集合 + `getContactByUuid` 双判重，上限 200 个台站，排除本机电台，仅 RF 来源不碰 APRS-IS 的千级台站）；建联系人与入站注入统一投主线程；面板新增「RF 收到的台站自动加入」开关（默认开），状态行显示「台站 N 个」 |
@@ -277,6 +278,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 - 1.3.3 真机首测（2026-12-01）：联系人已能建进「APRS 台站」分组，但条目点不开、无法发消息（uid 为 `aprs:<呼号>`、显示名也是 uid）—— 由 1.3.4 修复
 - 1.3.4 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10304`，`apksigner verify` 与 `zipalign -c 4` 通过
 - 1.3.5 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10305`，`apksigner verify` 与 `zipalign -c 4` 通过；中文编码与会话归属待真机复测
+- 1.3.6 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10306`，`apksigner verify` 与 `zipalign -c 4` 通过；面板发送与入站落库待真机复测
 - 1.3.3 本机编译校验（2026-12-01）：全量 `javac`（android-36 `android.jar` + `main.jar` + 桩）EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10303`、`versionName 1.3.3`，`apksigner verify` 与 `zipalign -c 4` 通过
 -
 - 1.3.2 真机实测：待 2026-12-01 用两台设备 + VR-N76 验证（入站注入、出站发射与 ack、非 APRS 联系人零介入、AX.25 自检）

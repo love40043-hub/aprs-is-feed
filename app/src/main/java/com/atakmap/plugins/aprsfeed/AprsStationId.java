@@ -83,6 +83,16 @@ public final class AprsStationId {
         return hasDigit;
     }
 
+    /** 电台出厂/未配置时 BSS 里回读到的占位值，不能拿去当源地址发。 */
+    private static boolean isPlaceholder(String v) {
+        if (v == null) {
+            return false;
+        }
+        String u = normalize(v);
+        return u.equals("NOCALL") || u.equals("N0CALL") || u.equals("NIL")
+                || u.equals("NONE") || u.equals("EMPTY");
+    }
+
     /**
      * 解析当前应使用的发信标识。
      *
@@ -93,15 +103,15 @@ public final class AprsStationId {
      */
     public static String resolve(String radioCall, String loginCall, String atakCall) {
         String r = normalize(radioCall);
-        if (isValid(r)) {
+        if (isValid(r) && !isPlaceholder(r)) {
             return r;
         }
         String l = normalize(loginCall);
-        if (isValid(l)) {
+        if (isValid(l) && !isPlaceholder(l)) {
             return l;
         }
         String a = normalize(atakCall);
-        if (isValid(a)) {
+        if (isValid(a) && !isPlaceholder(a)) {
             return a;
         }
         return "";

@@ -323,6 +323,19 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         chatStatusLine.setPadding(0, dp(2), 0, dp(6));
         if (manager != null) {
             chatStatusLine.setText(manager.chatStatusLine());
+            // 状态行自己刷新：面板打开着的时候，电台连上/呼号读回来/台站数变化都能立刻看到，
+            // 不用关掉面板再重开（1.3.5 的时代这里一直是打开瞬间的快照）。
+            final Runnable refresh = new Runnable() {
+                @Override
+                public void run() {
+                    if (manager == null || !chatStatusLine.isAttachedToWindow()) {
+                        return;
+                    }
+                    chatStatusLine.setText(manager.chatStatusLine());
+                    chatStatusLine.postDelayed(this, 2000L);
+                }
+            };
+            chatStatusLine.postDelayed(refresh, 2000L);
         }
         root.addView(chatStatusLine, matchWrap());
 

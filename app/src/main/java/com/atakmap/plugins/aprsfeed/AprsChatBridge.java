@@ -417,16 +417,25 @@ public final class AprsChatBridge {
     }
 
     public boolean sendText(String call, String text) {
+        return sendText(call, text, false);
+    }
+
+    /**
+     * @param manual true = 面板里手动点发送：走电台是用户的明确指令，
+     *               不再受「仅无网时走 APRS」限制；聊天里自动分流才按网络状态让路。
+     */
+    public boolean sendText(String call, String text, boolean manual) {
         String self = AprsStationId.normalize(env.selfStationId());
         if (!AprsStationId.isValid(self)) {
-            env.log("离线消息：发信标识不合法（" + self + "）— 请在设置里填呼号或台站标识");
+            env.log("离线消息：发信标识不合法（" + (self.isEmpty() ? "空" : self)
+                    + "）— 请先在电台里设好呼号，或在面板「登录呼号」里填一个");
             return false;
         }
         if (!AprsStationId.isValid(call)) {
             env.log("离线消息：目标标识不合法（" + call + "）");
             return false;
         }
-        if (env.offlineOnly() && env.isOnline()) {
+        if (!manual && env.offlineOnly() && env.isOnline()) {
             env.log("离线消息：当前有网，本条仍走 ATAK 聊天（" + call
                     + "）；如需强制走电台请关掉“仅无网时走 APRS”");
             return false;
@@ -663,7 +672,9 @@ public final class AprsChatBridge {
         // 缺 senderUid 时 ATAK 认不出消息是谁发的（同样会落到公共聊天室）
         chat.setAttribute("senderUid", uid);
         chat.setAttribute("groupOwner", "false");
-        chat.setAttribute("parent", GROUP_UID);
+        // ATAK 自己的单聊报文里 parent 就是 RootContactGroup；填成自定义分组 uid
+        // 时解析端若找不到该分组，整条报文会被丢掉。
+        chat.setAttribute("parent", "RootContactGroup");
         detail.addChild(chat);
 
         CotDetail grp = new CotDetail("chatgrp");
@@ -702,21 +713,27 @@ public final class AprsChatBridge {
                 dispatched = true;
             }
         } catch (Throwable t) {
-            Log.w(TAG, "dispatch failed: " + t.getMessage());
+            env.log("离线消息：CoT 派发失败 — " + t);
         }
-        if (!dispatched) {
-            // 兜底：直接落库（历史可见，但不弹通知）
-            persistFallback(uid, call, convId, selfUid, text, now);
+        // 派发是「尽力而为」：ATAK 内部的 ChatMessageParser 可能因为字段不合规直接丢弃，
+        // 这里用事件 uid 回查聊天库，只有真落了库才算送达，否则补一条本地记录。
+        boolean stored = false;
+        try {
+            stored = ChatDatabase.getInstance(context).getChatMessageFromEventUID(event.getUID()) != null;
+        } catch (Throwable ignored) {
+        }
+        if (!stored) {
+            persistFallback(uid, call, convId, selfUid, text, now, dispatched);
         }
         env.log("离线 ↑ 收到 " + call + "：" + text);
     }
 
     private void persistFallback(String uid, String call, String convId,
-                                 String selfUid, String text, long now) {
+                                 String selfUid, String text, long now, boolean dispatched) {
         try {
             Bundle b = new Bundle();
             b.putString("conversationId", convId);
-            b.putString("conversationName", call + " (APRS)");
+            b.putString("conversationName", call);
             b.putString("messageId", UUID.randomUUID().toString());
             b.putString("message", text);
             b.putString("protocol", "GeoChat");
@@ -726,7 +743,10 @@ public final class AprsChatBridge {
             ArrayList<String> dests = new ArrayList<>();
             dests.add(selfUid);
             b.putStringArrayList("destinations", dests);
-            ChatDatabase.getInstance(context).addChat(b);
+            ChatDatabase db = ChatDatabase.getInstance(context);
+            java.util.List<Long> rows = db.addChat(b);
+            env.log("离线消息：CoT 派发" + (dispatched ? "未落库" : "无可用派发器")
+                    + "，已兜底写库 " + (rows == null ? 0 : rows.size()) + " 行（会话 " + convId + "）");
         } catch (Throwable t) {
             env.log("离线消息：兜底落库失败 — " + t);
         }

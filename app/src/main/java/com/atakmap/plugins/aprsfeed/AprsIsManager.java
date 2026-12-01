@@ -225,7 +225,19 @@ public final class AprsIsManager {
         try {
             if (chatBridge == null) {
                 chatBridge = new AprsChatBridge(context, mapView,
-                        frame -> tnc != null && tnc.sendRawBytes(frame),
+                        frame -> {
+                            TncBluetoothClient t = tnc;
+                            if (t == null) {
+                                appendLog("离线消息：电台未连接（tnc 为空），无法写入");
+                                return false;
+                            }
+                            boolean ok = t.sendRawBytes(frame);
+                            if (!ok) {
+                                appendLog("离线消息：写入电台失败 — " + t.getLastWriteError()
+                                        + "（帧 " + frame.length + " 字节）");
+                            }
+                            return ok;
+                        },
                         new AprsChatBridge.Env() {
                             @Override
                             public String selfStationId() {
@@ -329,7 +341,7 @@ public final class AprsIsManager {
             appendLog("离线消息：目标标识不合法（" + c + "）");
             return;
         }
-        chatBridge.sendText(c, text.trim());
+        chatBridge.sendText(c, text.trim(), true);
     }
 
     /** 已建台站联系人列表（面板下拉用）。 */
@@ -338,14 +350,31 @@ public final class AprsIsManager {
         return b != null ? b.stationCalls() : new java.util.ArrayList<String>();
     }
 
+    /** 蓝牙 KISS TNC 是否处于连接状态（面板状态行用）。 */
+    public boolean tncConnected() {
+        try {
+            return tnc != null && tnc.isConnected();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** 面板显示用：发信标识 + 桥接状态。 */
     public String chatStatusLine() {
         String self = selfStationId();
         String mode = AprsStationId.isStandardCall(self) ? "标准 APRS 呼号"
                 : (self.isEmpty() ? "未配置" : "自定义台站标识（不上传 APRS-IS）");
-        return "发信标识: " + (self.isEmpty() ? "（空）" : self) + " · " + mode
-                + (AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭")
-                + (chatBridge != null ? " · 台站 " + chatBridge.stationCount() + " 个" : "");
+        StringBuilder sb = new StringBuilder();
+        sb.append("发信标识: ").append(self.isEmpty() ? "（空）" : self).append(" · ").append(mode);
+        sb.append(tncConnected() ? " · 电台已连接" : " · 电台未连接");
+        sb.append(AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭");
+        if (chatBridge != null) {
+            sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");
+        }
+        if (self.isEmpty()) {
+            sb.append("\n未取得呼号：电台 BSS 回读为空或 NOCALL，请在电台里设呼号，或填面板「登录呼号」");
+        }
+        return sb.toString();
     }
 
     /** True when the manager is running (user pressed Start). */
