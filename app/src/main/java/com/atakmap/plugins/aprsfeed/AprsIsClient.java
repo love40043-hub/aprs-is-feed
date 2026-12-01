@@ -293,12 +293,26 @@ public final class AprsIsClient {
      * disconnected. Returns true when the line was handed to the socket.
      */
     public boolean sendLine(String line) {
+        byte[] data = line == null ? null : line.getBytes(StandardCharsets.ISO_8859_1);
+        return writeLineBytes(data);
+    }
+
+    /**
+     * 写一行短消息（1.6.4）：中文正文按 UTF-8 落字节，与 RF 侧 KissEncoder 的
+     * 口径一致 —— 接收端按 ISO-8859-1 收字节再用 {@code AprsText.decode} 还原 UTF-8。
+     * 用 {@link #sendLine} 会把汉字变成 {@code ?}，所以网络短信必须走这条。
+     */
+    public boolean sendLineUtf8(String line) {
+        byte[] data = line == null ? null : line.getBytes(StandardCharsets.UTF_8);
+        return writeLineBytes(data);
+    }
+
+    private boolean writeLineBytes(byte[] data) {
         OutputStream o = out;
-        if (!connected || o == null || line == null || line.isEmpty()) {
+        if (!connected || o == null || data == null || data.length == 0) {
             return false;
         }
         try {
-            byte[] data = line.getBytes(StandardCharsets.ISO_8859_1);
             synchronized (o) {
                 o.write(data);
                 o.write('\r');

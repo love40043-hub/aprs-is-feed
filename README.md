@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.6.3**（修 ACK 序号被 0xFF 填充污染（`40ÿ`）、面板原始帧中文乱码；收发链路已在 1.6.2 真机验证通过，详见 [`RELEASE-1.6.3.md`](RELEASE-1.6.3.md)）
+- 当前版本：**1.6.4**（新增网络短信：会话消息同时走电台与 APRS-IS，网络源地址用 IS 登录呼号；详见 [`RELEASE-1.6.4.md`](RELEASE-1.6.4.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -253,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.6.4 | **网络短信（APRS-IS）与电台短信共存**：同一条会话消息同时尝试两路 —— 电台（`本机>APRS::目标:正文{seq`，KISS 发射）与网络（`IS登录呼号>APRS,TCPIP*::目标:正文{seq`，`AprsIsClient.sendLine`）；哪路没连上就只报该路失败，两路都通就都发；重传只补当初成功的那几路；ack 沿进来的链路回去（RF 收→电台 ack，IS 收→网络 ack）。状态行加「网络短信 已开/关（IS 呼号 X 已连/未连）」，面板加开关 |
 | 1.6.3 | **ACK 序号清洗 + 帧回显解码**：`AprsParser.sanitizeMessageId` 只保留字母数字（0xFF 填充不再变 `ÿ`，对端能匹配 `:ack40` 而不重传）；`TncBluetoothClient.displayLine` 用严格 UTF-8 回解 ISO-8859-1 串，面板原始帧中文不再乱码 |
 | 1.6.2 | **代理拆箱 NPE 修复**：`ChatDatabase.registerChatDatabaseListener` 内部 `ConcurrentLinkedQueue.contains()` 会调 `equals`，1.6.1 的 InvocationHandler 一律 `return null` 导致 `Expected to unbox a boolean`；现按返回类型给默认值（equals/hashCode/toString 单独处理），监听可正常注册 |
 | 1.6.1 | **插件通道广播**：注册 `AtakBroadcast` 接收器（Action=`aprs-rf`，extra `MESSAGE`），ATAK 对带 `PluginConnector` 的联系人发送时直接广播并跳过网络投递；状态行加「插件通道已挂/未挂」；库监听注册补 `setAccessible` 并解包 InvocationTargetException 原因 |

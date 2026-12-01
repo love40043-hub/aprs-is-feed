@@ -81,6 +81,9 @@ public final class AprsChatBridge {
     /** KISS 帧发射入口（由 Manager 提供：tnc::sendRawBytes）。 */
     public interface Sender {
         boolean sendKiss(byte[] frame);
+
+        /** 向 APRS-IS 服务器写一行 TNC2 报文（1.6.4）。 */
+        boolean sendIsLine(String line);
     }
 
     /** 环境信息（由 Manager 提供）。 */
@@ -93,6 +96,9 @@ public final class AprsChatBridge {
 
         /** ATAK 是否有可用的网络链路（有网时优先走原生 GeoChat）。 */
         boolean isOnline();
+
+        /** APRS-IS 登录呼号（网络短信的源地址，1.6.4）。 */
+        String isLoginCall();
 
         void log(String line);
     }
@@ -156,6 +162,9 @@ public final class AprsChatBridge {
         final String text;
         final int seq;
         int attempts;
+        /** 本次发送是否走过电台 / APRS-IS（重传只补发当初成功的那几路）。 */
+        boolean rf;
+        boolean net;
 
         Pending(String call, String text, int seq) {
             this.call = call;
@@ -1108,19 +1117,27 @@ public final class AprsChatBridge {
      */
     public boolean sendText(String call, String text, boolean manual) {
         String self = AprsStationId.normalize(env.selfStationId());
-        if (!AprsStationId.isValid(self)) {
-            env.log("离线消息：发信标识不合法（" + (self.isEmpty() ? "空" : self)
-                    + "）— 请先在电台里设好呼号，或在面板「登录呼号」里填一个");
-            return false;
-        }
+        String isCall = AprsStationId.normalize(env.isLoginCall());
+        boolean rfUsable = AprsStationId.isValid(self);
+        boolean isUsable = AprsIsPrefs.getChatViaIs(context) && AprsStationId.isValid(isCall);
         if (!AprsStationId.isValid(call)) {
             env.log("离线消息：目标标识不合法（" + call + "）");
             return false;
         }
-        if (!manual && env.offlineOnly() && env.isOnline()) {
-            env.log("离线消息：当前有网，本条仍走 ATAK 聊天（" + call
-                    + "）；如需强制走电台请关掉“仅无网时走 APRS”");
+        if (!rfUsable && !isUsable) {
+            env.log("离线消息：没有可用的发信呼号（电台 " + (self.isEmpty() ? "空" : self)
+                    + " / 网络 " + (isCall.isEmpty() ? "空" : isCall)
+                    + "）— 请先设好电台呼号或在面板「登录呼号」里填一个");
             return false;
+        }
+        // 「仅无网时走 APRS」只管电台这一路：有网时不上空口，但仍可走 APRS-IS。
+        if (!manual && env.offlineOnly() && env.isOnline()) {
+            rfUsable = false;
+            if (!isUsable) {
+                env.log("离线消息：当前有网，本条仍走 ATAK 聊天（" + call
+                        + "）；如需强制走电台请关掉“仅无网时走 APRS”");
+                return false;
+            }
         }
         String body = text == null ? "" : text.trim();
         if (utf8Length(body) > MAX_TEXT) {
@@ -1129,21 +1146,39 @@ public final class AprsChatBridge {
         }
         int seq = nextSeq();
         String info = buildMessageInfo(call, body, seq);
-        String line = self + ">APRS:" + info;
-        byte[] kiss = KissEncoder.encode(line);
-        if (kiss == null) {
-            env.log("离线消息：组包失败 " + line);
-            return false;
+        boolean rfSent = false;
+        boolean isSent = false;
+        // 电台这一路（AX.25 / KISS）
+        if (rfUsable) {
+            String line = self + ">APRS:" + info;
+            byte[] kiss = KissEncoder.encode(line);
+            if (kiss == null) {
+                env.log("离线消息：组包失败 " + line);
+            } else if (sender != null && sender.sendKiss(kiss)) {
+                rfSent = true;
+                env.log("离线 ↓ " + line);
+            } else {
+                env.log("离线消息：写入电台失败 — 蓝牙未连接？ " + line);
+            }
         }
-        boolean ok = sender != null && sender.sendKiss(kiss);
-        if (!ok) {
-            env.log("离线消息：写入电台失败 — 蓝牙未连接？ " + line);
+        // 网络这一路（APRS-IS，源地址用 IS 登录呼号）
+        if (isUsable) {
+            String line = isCall + ">APRS,TCPIP*:" + info;
+            if (sender != null && sender.sendIsLine(line)) {
+                isSent = true;
+                env.log("网络 ↑ " + line);
+            } else {
+                env.log("离线消息：写入 APRS-IS 失败 — 服务器未连接？ " + line);
+            }
+        }
+        if (!rfSent && !isSent) {
             return false;
         }
         Pending p = new Pending(call, body, seq);
         p.attempts = 1;
+        p.rf = rfSent;
+        p.net = isSent;
         pending.put(key(call, seq), p);
-        env.log("离线 ↓ " + line);
         scheduleRetry(p, 1);
         return true;
     }
@@ -1157,11 +1192,24 @@ public final class AprsChatBridge {
                 return; // 已收到 ack
             }
             String self = AprsStationId.normalize(env.selfStationId());
-            String line = self + ">APRS:" + buildMessageInfo(p.call, p.text, p.seq);
-            byte[] kiss = KissEncoder.encode(line);
-            if (kiss != null && sender != null && sender.sendKiss(kiss)) {
+            String isCall = AprsStationId.normalize(env.isLoginCall());
+            String info = buildMessageInfo(p.call, p.text, p.seq);
+            boolean any = false;
+            if (p.rf && AprsStationId.isValid(self)) {
+                byte[] kiss = KissEncoder.encode(self + ">APRS:" + info);
+                if (kiss != null && sender != null && sender.sendKiss(kiss)) {
+                    any = true;
+                    env.log("离线 ↓ 重传 " + (attempt + 1) + "/" + MAX_RETRY + " 序号 " + p.seq);
+                }
+            }
+            if (p.net && AprsStationId.isValid(isCall)) {
+                if (sender != null && sender.sendIsLine(isCall + ">APRS,TCPIP*:" + info)) {
+                    any = true;
+                    env.log("网络 ↑ 重传 " + (attempt + 1) + "/" + MAX_RETRY + " 序号 " + p.seq);
+                }
+            }
+            if (any) {
                 p.attempts = attempt + 1;
-                env.log("离线 ↓ 重传 " + p.attempts + "/" + MAX_RETRY + " 序号 " + p.seq);
                 scheduleRetry(p, attempt + 1);
             }
         }, RETRY_MS * attempt);
@@ -1238,36 +1286,48 @@ public final class AprsChatBridge {
      * @param text 正文
      */
     public void onAprsMessage(String from, String to, String text) {
-        onAprsMessage(from, to, text, null);
+        onAprsMessage(from, to, text, null, false);
+    }
+
+    public void onAprsMessage(String from, String to, String text, String messageId) {
+        onAprsMessage(from, to, text, messageId, false);
     }
 
     /**
      * 收到一条 APRS 短消息（带报文序号）。
      *
      * @param messageId 报文尾部的 {@code {序号} 内容（没有则为 null）
+     * @param viaIs     true = 来自 APRS-IS（网络），false = 来自电台（RF）；
+     *                  ack 沿进来的同一条链路回去
      */
-    public void onAprsMessage(String from, String to, String text, String messageId) {
+    public void onAprsMessage(String from, String to, String text, String messageId,
+                              boolean viaIs) {
         // 建联系人、注入 CoT 都碰 ATAK 的 UI 侧对象，统一丢主线程处理
         final String f = from;
         final String t = to;
         final String x = text;
         final String mid = messageId;
-        ui.post(() -> handleAprsMessage(f, t, x, mid));
+        final boolean net = viaIs;
+        ui.post(() -> handleAprsMessage(f, t, x, mid, net));
     }
 
-    private void handleAprsMessage(String from, String to, String text, String messageId) {
+    private void handleAprsMessage(String from, String to, String text, String messageId,
+                                   boolean viaIs) {
         try {
             String fromCall = AprsStationId.normalize(from);
             String self = AprsStationId.normalize(env.selfStationId());
+            String login = AprsStationId.normalize(env.isLoginCall());
             String addr = AprsStationId.normalize(to);
             String body = text == null ? "" : text.trim();
-            // 自己呼号发出去的回环帧：只取 ack/rej，不当成收到的消息（防幽灵回声）
-            if (!fromCall.isEmpty() && fromCall.equals(self)) {
+            // 自己呼号发出去的回环帧：只取 ack/rej，不当成收到的消息（防幽灵回声）。
+            // 两条链路各有自己的源地址：电台用 BSS 呼号，网络用 IS 登录呼号。
+            if (!fromCall.isEmpty()
+                    && (fromCall.equals(self) || fromCall.equals(login))) {
                 handleStatus(fromCall, body);
                 return;
             }
-            if (!addr.isEmpty() && !addr.equals(self) && !"ALL".equals(addr)
-                    && !"BEACON".equals(addr)) {
+            if (!addr.isEmpty() && !addr.equals(self) && !addr.equals(login)
+                    && !"ALL".equals(addr) && !"BEACON".equals(addr)) {
                 return; // 不是发给我的
             }
             if (body.isEmpty()) {
@@ -1294,7 +1354,7 @@ public final class AprsChatBridge {
                 synchronized (seenInbound) {
                     if (!seenInbound.add(dedupeKey)) {
                         env.log("离线消息：重传已忽略（" + fromCall + " 序号 " + id + "）");
-                        sendAck(fromCall, id);
+                        sendAck(fromCall, id, viaIs);
                         return;
                     }
                     if (seenInbound.size() > 64) {
@@ -1306,7 +1366,7 @@ public final class AprsChatBridge {
             // 报文按字节透传上来（Latin-1），交给 ATAK 前还原 UTF-8 / GBK 中文
             injectChat(fromCall, AprsText.decode(body));
             if (!id.isEmpty()) {
-                sendAck(fromCall, id);
+                sendAck(fromCall, id, viaIs);
             }
         } catch (Throwable t) {
             env.log("离线消息：入站处理异常 — " + t);
@@ -1318,7 +1378,16 @@ public final class AprsChatBridge {
      * 不走 sendText（不建重传项），直接在电台写一帧。
      */
     private void sendAck(String toCall, String id) {
-        String self = AprsStationId.normalize(env.selfStationId());
+        sendAck(toCall, id, false);
+    }
+
+    /**
+     * 回 ack：走哪条路进来就沿哪条路回去 —— RF 收到的用电台回，
+     * APRS-IS 收到的用 IS 登录呼号在网络上回（1.6.4）。
+     */
+    private void sendAck(String toCall, String id, boolean viaIs) {
+        String self = viaIs ? AprsStationId.normalize(env.isLoginCall())
+                : AprsStationId.normalize(env.selfStationId());
         if (!AprsStationId.isValid(self) || !AprsStationId.isValid(toCall)) {
             return;
         }
@@ -1326,7 +1395,18 @@ public final class AprsChatBridge {
         while (addr.length() < 9) {
             addr.append(' ');
         }
-        String line = self + ">APRS:" + ":" + addr + ":ack" + id;
+        String info = ":" + addr + ":ack" + id;
+        if (viaIs) {
+            String line = self + ">APRS,TCPIP*:" + info;
+            boolean ok = sender != null && sender.sendIsLine(line);
+            if (ok) {
+                env.log("网络 ↑ 回 ack " + toCall + " 序号 " + id);
+            } else {
+                env.log("离线消息：网络回 ack 失败 — 服务器未连接？ " + line);
+            }
+            return;
+        }
+        String line = self + ">APRS:" + info;
         byte[] kiss = KissEncoder.encode(line);
         if (kiss == null) {
             env.log("离线消息：回 ack 组包失败 " + line);

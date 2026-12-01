@@ -74,7 +74,7 @@ public final class AprsIsManager {
             // 离线文本消息（1.3.2）：APRS 短消息 → ATAK 内置聊天
             AprsChatBridge b = chatBridge;
             if (b != null) {
-                b.onAprsMessage(fromCall, toCall, text, messageId);
+                b.onAprsMessage(fromCall, toCall, text, messageId, true);
             }
         }
 
@@ -139,7 +139,7 @@ public final class AprsIsManager {
             // 离线文本消息（1.3.2）：APRS 短消息 → ATAK 内置聊天
             AprsChatBridge b = chatBridge;
             if (b != null) {
-                b.onAprsMessage(fromCall, toCall, text, messageId);
+                b.onAprsMessage(fromCall, toCall, text, messageId, false);
             }
         }
 
@@ -227,18 +227,32 @@ public final class AprsIsManager {
         try {
             if (chatBridge == null) {
                 chatBridge = new AprsChatBridge(context, mapView,
-                        frame -> {
-                            TncBluetoothClient t = tnc;
-                            if (t == null) {
-                                appendLog("离线消息：电台未连接（tnc 为空），无法写入");
-                                return false;
+                        new AprsChatBridge.Sender() {
+                            @Override
+                            public boolean sendKiss(byte[] frame) {
+                                TncBluetoothClient t = tnc;
+                                if (t == null) {
+                                    appendLog("离线消息：电台未连接（tnc 为空），无法写入");
+                                    return false;
+                                }
+                                boolean ok = t.sendRawBytes(frame);
+                                if (!ok) {
+                                    appendLog("离线消息：写入电台失败 — " + t.getLastWriteError()
+                                            + "（帧 " + frame.length + " 字节）");
+                                }
+                                return ok;
                             }
-                            boolean ok = t.sendRawBytes(frame);
-                            if (!ok) {
-                                appendLog("离线消息：写入电台失败 — " + t.getLastWriteError()
-                                        + "（帧 " + frame.length + " 字节）");
+
+                            @Override
+                            public boolean sendIsLine(String line) {
+                                AprsIsClient c = client;
+                                if (c == null) {
+                                    appendLog("离线消息：APRS-IS 客户端未创建，无法写入");
+                                    return false;
+                                }
+                                // UTF-8 落字节：sendLine 走 ISO-8859-1 会把汉字变成 ?
+                                return c.sendLineUtf8(line);
                             }
-                            return ok;
                         },
                         new AprsChatBridge.Env() {
                             @Override
@@ -254,6 +268,11 @@ public final class AprsIsManager {
                             @Override
                             public boolean isOnline() {
                                 return AprsIsManager.this.networkAvailable();
+                            }
+
+                            @Override
+                            public String isLoginCall() {
+                                return AprsIsPrefs.getLoginCall(context);
                             }
 
                             @Override
@@ -387,6 +406,11 @@ public final class AprsIsManager {
         StringBuilder sb = new StringBuilder();
         sb.append("发信标识: ").append(self.isEmpty() ? "（空）" : self).append(" · ").append(mode);
         sb.append(tncConnected() ? " · 电台已连接" : " · 电台未连接");
+        String isCall = AprsStationId.normalize(AprsIsPrefs.getLoginCall(context));
+        boolean isChatOn = AprsIsPrefs.getChatViaIs(context);
+        sb.append(" · 网络短信").append(isChatOn ? "已开" : "已关")
+                .append("（IS 呼号 ").append(isCall.isEmpty() ? "空" : isCall)
+                .append(client != null && client.isConnected() ? " 已连）" : " 未连）");
         sb.append(AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭");
         if (chatBridge != null) {
             sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");

@@ -397,6 +397,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 AprsIsPrefs.getStationsToContacts(pluginContext),
                 (b, c) -> AprsIsPrefs.setStationsToContacts(pluginContext, c)), matchWrap());
 
+        root.addView(alertBox("网络短信（APRS-IS）：连上服务器时同一条消息也走网络，源地址用登录呼号（默认开）",
+                AprsIsPrefs.getChatViaIs(pluginContext),
+                (b, c) -> AprsIsPrefs.setChatViaIs(pluginContext, c)), matchWrap());
+
         root.addView(alertBox("仅无网时走 APRS（默认关：开着更容易测，关着按网络状态自动让路）",
                 AprsIsPrefs.getChatOfflineOnly(pluginContext),
                 (b, c) -> AprsIsPrefs.setChatOfflineOnly(pluginContext, c)), matchWrap());

@@ -61,6 +61,8 @@ public final class AprsIsPrefs {
     public static final String PREF_CHAT_ENABLED = "aprsfeed_chat_enabled";
     /** 仅无网时走 APRS：有网/连上服务器时仍走 ATAK 原生聊天。默认开。 */
     public static final String PREF_CHAT_OFFLINE_ONLY = "aprsfeed_chat_offline_only";
+    /** 网络短信（APRS-IS）：连上服务器时，会话消息同时经 IS 发送，源地址用 IS 登录呼号。默认开。 */
+    public static final String PREF_CHAT_VIA_IS = "aprsfeed_chat_via_is";
     /** 实验：AX.25 承载 CoT（测试状态，默认关）。 */
     public static final String PREF_AX25_COT_TEST = "aprsfeed_ax25_cot_test";
     /** RF 收到的台站自动加入「APRS 台站」分组（默认开）。 */
@@ -546,6 +548,18 @@ public final class AprsIsPrefs {
 
     public static void setChatOfflineOnly(Context context, boolean on) {
         set(context, PREF_CHAT_OFFLINE_ONLY, String.valueOf(on));
+    }
+
+    /**
+     * 网络短信总开关。默认开：连上 APRS-IS 时，聊天消息同时走网络；
+     * 电台也连着就两条路都发，只连一条就只发那条。
+     */
+    public static boolean getChatViaIs(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_CHAT_VIA_IS, "true"));
+    }
+
+    public static void setChatViaIs(Context context, boolean on) {
+        set(context, PREF_CHAT_VIA_IS, String.valueOf(on));
     }
 
     /** 实验：AX.25 承载 CoT（测试状态）。默认关。 */
