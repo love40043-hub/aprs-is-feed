@@ -96,8 +96,9 @@ public final class AprsIsClient {
     private volatile AprsIsFilter clientFilter = new AprsIsFilter(java.util.Collections.emptyList());
     /** Master receive switch — when OFF the client consumes NO server data lines. */
     private volatile boolean receiveEnabled = true;
-    /** Range-filter gate: when the ATAK self position is missing the feed is
-     *  paused (no data lines consumed) until a position becomes available. */
+    /** 范围过滤用的「自己位置」是否有效。注意：它只影响**范围过滤**，
+     * 绝不能拿它来丢整条数据流 —— 短消息报文不带位置，一旦这里把流掐掉，
+     * 别人通过 APRS-IS 发给我的消息就永远收不到（1.4.1 修的正是这个）。 */
     private volatile boolean centreValid = true;
     private final Listener listener;
     private Thread thread;
@@ -249,12 +250,9 @@ public final class AprsIsClient {
                     fireLog(line);
                     continue;
                 }
-                // Master receive switch + range gate: when OFF / no self position,
-                // consume nothing the server pushes (no map display, no data LOG).
-                // Connection stays up.
-                if (!receiveEnabled || !centreValid) {
-                    continue;
-                }
+                // 主开关只管「画不画台站」。短消息和 Mic-E 紧急状态必须照常送达：
+                // 之前这里整行 continue，关掉「读取服务器数据」后连 SOS 告警和
+                // 网络短信一起被吞了（1.4.1 修）。
                 handleLine(line);
                 fireLog(line);
             }
@@ -284,7 +282,7 @@ public final class AprsIsClient {
     }
 
     private void handleLine(String line) {
-        AprsFeedLineRouter.route(line, clientFilter, listener);
+        AprsFeedLineRouter.route(line, clientFilter, listener, receiveEnabled);
     }
 
     /**

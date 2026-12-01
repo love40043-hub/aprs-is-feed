@@ -683,6 +683,22 @@ public final class AprsIsPrefs {
      */
     public static String buildServerFilter(List<String> calls, int rangeKm,
                                            double centerLat, double centerLon) {
+        return buildServerFilter(calls, rangeKm, centerLat, centerLon, null);
+    }
+
+    /**
+     * 同一套过滤器，额外把「发给自己的短消息」拉进来。
+     *
+     * <p>这是网络短信收不到的根本原因：{@code b/呼号*} 只匹配<b>从</b>这些台站发出的包，
+     * {@code r/纬度/经度/范围} 只匹配带位置的包 —— 而短消息报文没有位置，也不是这些人发的，
+     * 所以 aprsc 根本不会推给我们。APRS-IS 的过滤器里专门有一种「组消息」过滤器
+     * {@code g/呼号}（server 只推「收信人是这个呼号」的消息），必须显式加上。</p>
+     *
+     * @param groupCalls 本机身份（IS 登录呼号、电台 BSS 呼号），按主体去 SSID 后加 {@code g/}
+     */
+    public static String buildServerFilter(List<String> calls, int rangeKm,
+                                           double centerLat, double centerLon,
+                                           List<String> groupCalls) {
         StringBuilder sb = new StringBuilder();
         if (calls != null) {
             for (String call : calls) {
@@ -693,6 +709,22 @@ public final class AprsIsPrefs {
                     sb.append(' ');
                 }
                 sb.append("b/").append(call).append('*');
+            }
+        }
+        if (groupCalls != null) {
+            java.util.LinkedHashSet<String> bases = new java.util.LinkedHashSet<>();
+            for (String call : groupCalls) {
+                String b = AprsStationId.base(call);
+                if (!b.isEmpty() && AprsStationId.isValid(b)) {
+                    bases.add(b);
+                }
+            }
+            for (String b : bases) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                // 主体 + 通配：同主体下任何 SSID 收的消息都收（-1 回 -7 也能落到手机上）
+                sb.append("g/").append(b).append('*');
             }
         }
         if (rangeKm > 0 && !Double.isNaN(centerLat) && !Double.isNaN(centerLon)

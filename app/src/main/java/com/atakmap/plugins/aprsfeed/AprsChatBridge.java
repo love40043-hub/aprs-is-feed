@@ -1353,6 +1353,16 @@ public final class AprsChatBridge {
         ui.post(() -> handleAprsMessage(f, t, x, mid, net));
     }
 
+    /** 两个地址是否是「同一个台站的不同 SSID」（BG6KYT-7 与 BG6KYT-15 算同一个）。 */
+    private static boolean aprSameStation(String a, String b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        String x = AprsStationId.base(a);
+        String y = AprsStationId.base(b);
+        return !x.isEmpty() && x.equals(y);
+    }
+
     private void handleAprsMessage(String from, String to, String text, String messageId,
                                    boolean viaIs) {
         try {
@@ -1369,6 +1379,7 @@ public final class AprsChatBridge {
                 return;
             }
             if (!addr.isEmpty() && !addr.equals(self) && !addr.equals(login)
+                    && !aprSameStation(addr, self) && !aprSameStation(addr, login)
                     && !"ALL".equals(addr) && !"BEACON".equals(addr)) {
                 return; // 不是发给我的
             }

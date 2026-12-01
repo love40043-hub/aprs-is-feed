@@ -30,6 +30,18 @@ public final class AprsFeedLineRouter {
      */
     public static void route(String line, AprsIsFilter filter,
                              AprsIsClient.Listener listener) {
+        route(line, filter, listener, true);
+    }
+
+    /**
+     * 同一套路由，但可以只放「消息 / 紧急状态」、不放位置。
+     *
+     * @param allowPositions false 时（= 用户关掉了「读取服务器数据」）不画台站，
+     *                       但短消息与 Mic-E 紧急/优先状态照旧送达，告警不会因为
+     *                       关掉地图显示而被静默吞掉。
+     */
+    public static void route(String line, AprsIsFilter filter,
+                             AprsIsClient.Listener listener, boolean allowPositions) {
         if (listener == null || line == null) {
             return;
         }
@@ -55,6 +67,9 @@ public final class AprsFeedLineRouter {
         if (pos.micEStatus >= 0) {
             listener.onMicEEmergency(sourceCall, pos.micEStatus, pos.latitude,
                     pos.longitude, pos.comment);
+        }
+        if (!allowPositions) {
+            return; // 用户关了「读取服务器数据」：只收消息与紧急状态，不往地图上画
         }
         if (filter != null && !filter.matches(sourceCall)) {
             return;

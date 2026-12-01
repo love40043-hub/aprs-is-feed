@@ -55,6 +55,18 @@ public final class AprsStationId {
     }
 
     /**
+     * 去掉 SSID 的主体（{@code BG6KYT-15 → BG6KYT}）。
+     *
+     * <p>收消息时用：对端可能发给 {@code -7}（电台地址）也可能发给 {@code -15}
+     * （网络地址），只要主体相同就该收下，不能因为 SSID 不同就丢掉。</p>
+     */
+    public static String base(String id) {
+        String v = normalize(id);
+        int dash = v.indexOf('-');
+        return dash >= 0 ? v.substring(0, dash) : v;
+    }
+
+    /**
      * 是否像一个标准业余呼号（6 位主体、首位字母、含数字）。
      *
      * <p>只用来决定「能不能往 APRS-IS 上传 / 能不能和标准 APRS 客户端互通」，

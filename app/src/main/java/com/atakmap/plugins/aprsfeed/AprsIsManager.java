@@ -445,12 +445,12 @@ public final class AprsIsManager {
                 centerLon = centre.getLongitude();
             }
             if (rangeKm > 0 && centre == null) {
-                // 设置了范围但无自己位置：初始即暂停读取，待定位后由轮询自动恢复
+                // 设置了范围但没有自己位置：只跳过范围过滤，仍然收发给自己的消息
                 client.setCentreValid(false);
-                appendLog("等待 ATAK 自身定位…（未定位前暂停读取网络数据）");
+                appendLog("等待 ATAK 自身定位…（定位前不设范围过滤，但仍收发给自己的短消息）");
             }
             String serverFilter = AprsIsPrefs.buildServerFilter(
-                    calls, rangeKm, centerLat, centerLon);
+                    calls, rangeKm, centerLat, centerLon, groupMessageCalls(login));
             // 连接时服务器已收到该 filter：同步轮询状态，避免连接后误判"变化"重复下发
             filterRangeKm = (rangeKm > 0 && centre != null) ? rangeKm : 0;
             if (filterRangeKm > 0) {
@@ -459,6 +459,8 @@ public final class AprsIsManager {
             }
 
             client.configure(server, port, login, passcode, serverFilter, filter);
+            // 连接时服务器已经收到这一串：记下来，免得轮询又当成"变化"重发一遍
+            lastSentFilter = serverFilter;
             client.setReceiveEnabled(receiveEnabled);
             display.startSweeper();
             client.start();
@@ -545,6 +547,24 @@ public final class AprsIsManager {
     private long lastNoCentreLogMs;
 
     /**
+     * 「发给自己的短消息」要收哪几个地址：IS 登录呼号 + 电台 BSS 呼号。
+     * 对端可能回给 {@code -15}（网络）也可能回给 {@code -7}（电台），两个都要。
+     */
+    private java.util.List<String> groupMessageCalls(String login) {
+        java.util.List<String> out = new java.util.ArrayList<>(2);
+        if (login != null && !login.isEmpty()) {
+            out.add(login);
+        }
+        if (chatBridge != null) {
+            try {
+                out.add(selfStationId());
+            } catch (Throwable ignored) {
+            }
+        }
+        return out;
+    }
+
+    /**
      * Self-position watcher: the range filter centre is the ATAK self position.
      * Without a self position the feed is gated OFF (no server data consumed);
      * once a position exists the feed resumes and the range filter follows it.
@@ -553,56 +573,57 @@ public final class AprsIsManager {
         com.atakmap.coremap.maps.coords.GeoPoint centre = resolveFilterCentre();
         int rangeKm = AprsIsPrefs.getRangeKm(context);
         java.util.List<String> calls = AprsIsPrefs.getFilterCalls(context);
-        if (centre == null) {
-            if (rangeKm <= 0) {
-                // 范围留空/0 = 不限：无需圆心，照常读取
-                client.setCentreValid(true);
-                clearRangeFilterIfApplied(calls);
-                return;
-            }
-            // 设置了范围但无自己位置：暂停读取，待定位后自动恢复
-            client.setCentreValid(false);
+        java.util.List<String> group = groupMessageCalls(AprsIsPrefs.getLoginCall(context));
+        double lat = centre != null ? centre.getLatitude() : Double.NaN;
+        double lon = centre != null ? centre.getLongitude() : Double.NaN;
+        client.setCentreValid(centre != null);
+        if (centre == null && rangeKm > 0) {
             long now = System.currentTimeMillis();
             if (now - lastNoCentreLogMs > 30000) {
                 lastNoCentreLogMs = now;
-                appendLog("等待 ATAK 自身定位…（未定位前暂停读取网络数据）");
+                appendLog("等待 ATAK 自身定位…（定位前不设范围过滤，仍收发给自己的短消息）");
+            }
+        }
+        // 和「上次真正下发过的过滤器」比，而不是和范围值比：
+        // 改了登录呼号 / 显示呼号 / 清空范围，都可能让 g/ 与 b/ 变化，
+        // 只看范围会漏掉这些变化（之前网络短信收不到就卡在这一步）。
+        String sf = AprsIsPrefs.buildServerFilter(calls, centre == null ? 0 : rangeKm,
+                lat, lon, group);
+        if (sf.equals(lastSentFilter)) {
+            return;
+        }
+        if (sf.isEmpty()) {
+            // 什么过滤都没有：留着上次的会让服务器继续推，先发一条空 filter 清掉
+            if (client.sendLine("# filter")) {
+                lastSentFilter = "";
+                filterRangeKm = 0;
+                filterCenterLat = Double.NaN;
+                filterCenterLon = Double.NaN;
+                appendLog("过滤器已清空（无呼号过滤、无范围过滤）");
             }
             return;
         }
-        client.setCentreValid(true);
-        if (rangeKm <= 0) {
-            // 范围已清空：取消服务器上挂着的旧范围过滤
-            clearRangeFilterIfApplied(calls);
-            return;
-        }
-        double lat = centre.getLatitude();
-        double lon = centre.getLongitude();
-        boolean centreMoved = Double.isNaN(filterCenterLat)
-                || Math.abs(lat - filterCenterLat) >= 0.005
-                || Math.abs(lon - filterCenterLon) >= 0.005;
-        if (rangeKm == filterRangeKm && !centreMoved) {
-            return; // 范围与自身位置都没变，无需重发
-        }
-        String sf = AprsIsPrefs.buildServerFilter(calls, rangeKm, lat, lon);
-        if (sf.isEmpty()) {
-            return;
-        }
         if (client.sendLine("# filter " + sf)) {
+            lastSentFilter = sf;
             filterCenterLat = lat;
             filterCenterLon = lon;
-            filterRangeKm = rangeKm;
+            filterRangeKm = (centre != null && rangeKm > 0) ? rangeKm : 0;
             Log.i(TAG, "server filter updated: " + sf);
-            appendLog("服务器过滤已更新: 范围 " + rangeKm + "km @ "
-                    + String.format("%.4f,%.4f", lat, lon) + " → " + sf);
+            appendLog("服务器过滤已更新: " + sf
+                    + (centre == null && rangeKm > 0 ? "（未定位，暂不含范围）" : ""));
         }
     }
+
+    /** 上一次成功下发给服务器的 filter 全串（用于检测变化，含 g/ 组消息）。 */
+    private volatile String lastSentFilter = "";
 
     /** 范围已改为 0/留空：把之前挂上的 r/ 范围过滤从服务器撤掉（保留呼号白名单）。 */
     private void clearRangeFilterIfApplied(java.util.List<String> calls) {
         if (filterRangeKm <= 0) {
             return; // 服务器上本来就没有范围过滤
         }
-        String sf = AprsIsPrefs.buildServerFilter(calls, 0, Double.NaN, Double.NaN);
+        String sf = AprsIsPrefs.buildServerFilter(calls, 0, Double.NaN, Double.NaN,
+                groupMessageCalls(AprsIsPrefs.getLoginCall(context)));
         String cmd = sf.isEmpty() ? "# filter" : "# filter " + sf;
         if (client.sendLine(cmd)) {
             filterRangeKm = 0;
@@ -680,17 +701,15 @@ public final class AprsIsManager {
             }
             return;
         }
-        if (rangeKm <= 0) {
-            clearRangeFilterIfApplied(calls);
-            return;
-        }
         double lat = centre.getLatitude();
         double lon = centre.getLongitude();
-        String sf = AprsIsPrefs.buildServerFilter(calls, rangeKm, lat, lon);
+        String sf = AprsIsPrefs.buildServerFilter(calls, rangeKm, lat, lon,
+                groupMessageCalls(AprsIsPrefs.getLoginCall(context)));
         if (sf.isEmpty()) {
             return;
         }
         if (client.sendLine("# filter " + sf)) {
+            lastSentFilter = sf;
             filterCenterLat = lat;
             filterCenterLon = lon;
             filterRangeKm = rangeKm;

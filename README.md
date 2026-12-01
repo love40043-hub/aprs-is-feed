@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.4.0（精简版，versionCode 11400）** — 去掉聊天库轮询兜底与 AX.25 实验自检，版本名定版 1.4.0；详见 RELEASE-1.4.0-clean.md
+- 当前版本：**1.4.1（versionCode 11401）** — 1.4.0 的收发修复版：补 `g/` 组消息过滤、去掉「未定位就掐断整条数据流」、关「读取服务器数据」时短消息与紧急/SOS 告警照样送达；详见 RELEASE-1.4.1.md
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -15,7 +15,7 @@
 | 能力 | 说明 |
 |---|---|
 | APRS-IS 接收 | 从配置的 APRS-IS 服务器（域名或 IP + 端口）读取位置信标，按标准 APRS 符号上地图 |
-| 范围过滤 | **半径语义**：只接收以 **ATAK 自身位置**为圆心、半径范围内的台站（服务器端 `r/` 过滤）；2 秒轮询跟随自身位置移动；无自身定位时暂停读取，定位后自动恢复；修改/清空范围实时生效 |
+| 范围过滤 | **半径语义**：只接收以 **ATAK 自身位置**为圆心、半径范围内的台站（服务器端 `r/` 过滤）；2 秒轮询跟随自身位置移动；无自身定位时只是不下发 `r/` 范围（但不掐断数据流，定位后自动补上）；修改/清空范围实时生效 |
 | 电台接入（RF） | 蓝牙 KISS TNC 接入电台：**威诺 N 系列**（VR-N75 / VR-N76 / VR-N7500 / VR-N7600）与 **联畅 UV98**（KISS 收 APRS 上地图）；电台 RF 收到的 APRS 信标实时上地图（与 IS 台站同屏） |
 | APRS 网关（RF→IS） | 可开关：把电台 RF 收到的 APRS 信标转发到 APRS-IS 服务器（单向） |
 | 双向网关（IS→RF） | 可开关：服务器收到的数据按「显示呼号 ∪ 范围内」过滤后经电台发射回 RF（配合网关实现 RF→IS 与 IS→RF 双向互联）；同呼号 30 秒节流；语音发射中自动跳过 |
@@ -253,7 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
-| 1.6.5 | **网络短信诊断**：getLoginCall 会回落 N0CALL，1.6.4 拿它做可用判定 → 呼号没填时网络路被静默跳过（LOG 里连一行提示都没有）。新增 getLoginCallRaw（不回落），网络路跳过时明确打 网络短信未发 — …；状态行区分 IS 呼号 未填/已连/校验码空 |
+| 1.4.1 | **网络短信终于能到 + 关显示也报紧急**：①`buildServerFilter` 补 `g/基号*` 组消息过滤（APRS 短消息既没有位置、也不在白名单源站里，只发 `b/`+`r/` 时 aprsc 根本不推）；②删掉读循环里 `!centreValid` 那道闸（无 GPS 时整条数据流被丢光）；③`AprsFeedLineRouter.route(..., allowPositions)`——关「读取服务器数据」只停画台站，网络来的短消息、Mic-E 紧急/优先、SOS/MAYDAY 文本告警照常送达；④收信人判断容忍 `-7`/`-15` 同台站；⑤过滤器改为与上次下发全串比对，改登录呼号/显示呼号也会重下发 || 1.6.5 | **网络短信诊断**：getLoginCall 会回落 N0CALL，1.6.4 拿它做可用判定 → 呼号没填时网络路被静默跳过（LOG 里连一行提示都没有）。新增 getLoginCallRaw（不回落），网络路跳过时明确打 网络短信未发 — …；状态行区分 IS 呼号 未填/已连/校验码空 |
 | 1.6.4 | **网络短信（APRS-IS）与电台短信共存**：同一条会话消息同时尝试两路 —— 电台（`本机>APRS::目标:正文{seq`，KISS 发射）与网络（`IS登录呼号>APRS,TCPIP*::目标:正文{seq`，`AprsIsClient.sendLine`）；哪路没连上就只报该路失败，两路都通就都发；重传只补当初成功的那几路；ack 沿进来的链路回去（RF 收→电台 ack，IS 收→网络 ack）。状态行加「网络短信 已开/关（IS 呼号 X 已连/未连）」，面板加开关 |
 | 1.6.3 | **ACK 序号清洗 + 帧回显解码**：`AprsParser.sanitizeMessageId` 只保留字母数字（0xFF 填充不再变 `ÿ`，对端能匹配 `:ack40` 而不重传）；`TncBluetoothClient.displayLine` 用严格 UTF-8 回解 ISO-8859-1 串，面板原始帧中文不再乱码 |
 | 1.6.2 | **代理拆箱 NPE 修复**：`ChatDatabase.registerChatDatabaseListener` 内部 `ConcurrentLinkedQueue.contains()` 会调 `equals`，1.6.1 的 InvocationHandler 一律 `return null` 导致 `Expected to unbox a boolean`；现按返回类型给默认值（equals/hashCode/toString 单独处理），监听可正常注册 |
