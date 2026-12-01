@@ -1,0 +1,3 @@
+b9d722aff8ff881e0e3496580b10753287fc2c1a21eb212ae57363fd2e5eb466  ATAK-Plugin-APRSFeed-1.3.3-civ-release.apk
+fd120ffcc1862a9b183b94cc151609b4e6592e2f687d8f2701b30d67f68e28b3  APRS-IS-Feed-1.3.3-Feed-5.6.0-source-clean.zip
+a6e04dad7099fc76944c658b5d6c384dbe40a0bc95dbd829347fbe63c0854fee  发行版签名信息.txt

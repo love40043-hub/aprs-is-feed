@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.3.2**（APRS 离线文本消息：APRS 台站分组 + 按联系人自动分流 APRS 短消息 / ATAK CoT，详见 [`RELEASE-1.3.2.md`](RELEASE-1.3.2.md)；1.3.1 见 [`RELEASE-1.3.1.md`](RELEASE-1.3.1.md)）
+- 当前版本：**1.3.3**（1.3.2 的补丁：RF 收到的台站自动进「APRS 台站」分组，修「地图有呼号、联系人里空」的问题，详见 [`RELEASE-1.3.3.md`](RELEASE-1.3.3.md)；1.3.2 见 [`RELEASE-1.3.2.md`](RELEASE-1.3.2.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -253,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.3.3 | **修复「地图上已有对方呼号、联系人列表里没有」**：1.3.2 只在收到对方的 APRS 短消息时才建 `aprs:` 联系人，只收到信标时列表为空、没法主动发起第一条消息。改为 RF 收到该台站的任何位置/信标即建进「APRS 台站」分组（`AprsChatBridge.onRadioStation`，内存集合 + `getContactByUuid` 双判重，上限 200 个台站，排除本机电台，仅 RF 来源不碰 APRS-IS 的千级台站）；建联系人与入站注入统一投主线程；面板新增「RF 收到的台站自动加入」开关（默认开），状态行显示「台站 N 个」 |
 | 1.3.2 | **新增「APRS 离线文本消息」**：ATAK 内置聊天里给「APRS 台站」分组（固定 uid `aprsfeed.stations`；联系人 uid `aprs:<呼号>`，带 `aprs-rf` connector）里的联系人发消息，就自动改成标准 APRS 短消息 `<本机>APRS::<地址补空格到9位>:<正文≤60>{序号}` 经蓝牙 KISS TNC 发射；收到 `ack<序号>` / `rej<序号>` 消掉待确认，未确认按 20s / 40s 重传最多 3 次；电台收到的 APRS 短消息组 `b-t-f` GeoChat CoT 经内部 `CotDispatcher` 注入 ATAK 聊天（失败退化为 `ChatDatabase.addChat` 落库），源地址=本机标识的回环帧只取 ack/rej、不注入；分流判据只看 `destinations` 是否带 `aprs:` 前缀，其余消息插件零介入。发信标识按 电台 BSS 呼号 → 登录呼号 → ATAK 呼号 解析，并做 AX.25 字符集校验（`[A-Z0-9]{1,6}(-0..15)`）。面板新增「离线消息（APRS 短消息）」章节：状态行、启用离线消息（默认开）、仅无网时走 APRS（默认关）、实验 AX.25 承载 CoT（测试状态、默认关）、AX.25 链路自检按钮；Manifest 补 `ACCESS_NETWORK_STATE` |
 | 1.3.1 | **修复 Android 12 以下误报「需要附近设备权限」**：`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` 是 API 31 才有的运行时权限，旧代码在 API ≤ 30 上查它恒为 `DENIED`，导致 Android 9 / 10 / 11 用户蓝牙开关和定位都开了、却连不上电台。新增 `BtPerm` 按 `SDK_INT` 分档（≥31 查 `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN`；≤30 查 `BLUETOOTH` + 设备发现查 `ACCESS_FINE_LOCATION` 与系统定位开关；录音统一查 `RECORD_AUDIO`），提示文案按版本区分（API ≤ 30 不再提「附近的设备」这个不存在的开关），改造 `AprsIsManager.startTnc` / `startVoice` 与 `AprsIsDropDownReceiver.refreshBtDevices`；同日把 release 签名改为读取 `keystore.properties`（发行密钥，缺失回落 demo 密钥），新增 `tools/sign-release.ps1` 一键重签 |
 | 1.3.0 | **新增「APRS 紧急告警」**：Mic-E M7 / M6 与 SOS 文本消息（正文前 10 字符）触发；屏幕左下角红字提示层最多叠 3 条 + 地图上报警台站改**红圆白铃铛图标（42×42）**并转红呼号；点击居中并放大到 1 km；M7 / SOS 响 5 声（间隔 1 秒）+ 振动，**节流按呼号各自 3 分钟**，M6 静默；报警音走**媒体通道**，三选（内置双音 / 内置脉冲 / 系统提示音）；告警条目 **10 分钟**自动消失；LOG 红 / 橙着色；完整原文进 ATAK 消息窗口会话；SOS 无坐标时**每条**标注「（地图上次位置）」；修掉会话标题 `<unknown>` 与「只显示一条」（新消息广播改走 ATAK 进程内 `AtakBroadcast`）；面板去掉测试按钮与两个总开关，功能固定开启 |
@@ -270,6 +271,8 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 - 1.3.2 本机编译校验（2026-11-30）：android-36 `android.jar` + ATAK `main.jar` + `R.java`/`BuildConfig.java` 桩，全量 `javac` 通过（EXIT=0，仅有 deprecation 提示）；`assembleCivRelease`（空映射占位）通过
 - 1.3.2 发行版产物（2026-11-30）：`versionCode 10302`、`versionName 1.3.2 (635afee1) - [5.6.0]`；`apksigner verify` 通过，证书 SHA-256 与 1.3.1 白名单登记值一致；`aapt2 dump badging` 确认 `ACCESS_NETWORK_STATE` 已声明
+- 1.3.2 真机首测（2026-12-01）：地图上已显示对端电台呼号、联系人列表却没有该台站 —— 定位为「只在收到短消息时建联系人」的设计缺口，由 1.3.3 修复；入站/出站链路待 1.3.3 复测
+- 1.3.3 本机编译校验（2026-12-01）：全量 `javac`（android-36 `android.jar` + `main.jar` + 桩）EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10303`、`versionName 1.3.3`，`apksigner verify` 与 `zipalign -c 4` 通过
 - 1.3.2 真机实测：待 2026-12-01 用两台设备 + VR-N76 验证（入站注入、出站发射与 ack、非 APRS 联系人零介入、AX.25 自检）
 - 1.3.1 蓝牙权限修复实测（2026-11-26，两台真机 + 威诺 VR-N76）：**Android 9** 与 **Android 12** 均通过
   —— 蓝牙 SPP 连接、信道名称/频率显示、RF 信标上地图、语音网关四项全通；Android 9 上不再出现「附近设备权限」提示
