@@ -311,6 +311,33 @@ public final class AprsIsManager {
                 }), "APRSFeed-AX25-SelfTest").start();
     }
 
+    /** 面板「离线消息」里的手动发送：不走 ATAK 聊天，直接组 APRS 短消息发出去。 */
+    public void sendAprsText(String call, String text) {
+        if (chatBridge == null) {
+            installChatBridge();
+        }
+        if (chatBridge == null) {
+            appendLog("离线消息：聊天桥未就绪，无法发送");
+            return;
+        }
+        if (text == null || text.trim().isEmpty()) {
+            appendLog("离线消息：内容为空，未发送");
+            return;
+        }
+        String c = AprsStationId.normalize(call);
+        if (!AprsStationId.isValid(c)) {
+            appendLog("离线消息：目标标识不合法（" + c + "）");
+            return;
+        }
+        chatBridge.sendText(c, text.trim());
+    }
+
+    /** 已建台站联系人列表（面板下拉用）。 */
+    public java.util.List<String> stationCalls() {
+        AprsChatBridge b = chatBridge;
+        return b != null ? b.stationCalls() : new java.util.ArrayList<String>();
+    }
+
     /** 面板显示用：发信标识 + 桥接状态。 */
     public String chatStatusLine() {
         String self = selfStationId();

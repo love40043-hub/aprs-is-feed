@@ -326,6 +326,37 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         root.addView(chatStatusLine, matchWrap());
 
+        // 手动发送：联系人点不开/不方便时，直接在面板里发一条 APRS 短消息
+        final EditText aprsCallInput = new EditText(pluginContext);
+        aprsCallInput.setHint("目标呼号，如 BH6IDD-1");
+        aprsCallInput.setHintTextColor(0xFF78909C);
+        aprsCallInput.setTextColor(Color.WHITE);
+        aprsCallInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        aprsCallInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        root.addView(aprsCallInput, matchWrap());
+
+        final EditText aprsMsgInput = new EditText(pluginContext);
+        aprsMsgInput.setHint("消息内容（≤60 字符）");
+        aprsMsgInput.setHintTextColor(0xFF78909C);
+        aprsMsgInput.setTextColor(Color.WHITE);
+        aprsMsgInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        root.addView(aprsMsgInput, matchWrap());
+
+        Button aprsSendBtn = new Button(pluginContext);
+        aprsSendBtn.setText("发送 APRS 短消息");
+        aprsSendBtn.setTextColor(Color.WHITE);
+        aprsSendBtn.setBackgroundColor(0xFF00796B);
+        aprsSendBtn.setOnClickListener(v -> {
+            if (manager == null) {
+                return;
+            }
+            manager.sendAprsText(aprsCallInput.getText().toString().trim(),
+                    aprsMsgInput.getText().toString());
+            aprsMsgInput.setText("");
+        });
+        root.addView(aprsSendBtn, matchWrap());
+
         root.addView(alertBox("启用离线消息：APRS 台站分组里的联系人走电台",
                 AprsIsPrefs.getChatEnabled(pluginContext),
                 (b, c) -> {
@@ -359,8 +390,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(ax25SelfTest, matchWrap());
 
         TextView chatHint = new TextView(pluginContext);
-        chatHint.setText("入站消息自动建「APRS 台站」分组；出站只看联系人 uid（aprs: 前缀）。"
-                + "自检只发一帧精简 CoT 验证空口，接收侧尚未实现。");
+        chatHint.setText("联系人 uid 与地图标记同源（APRSIS-呼号），点开会话即可发消息；"
+                + "点不开时用上面的手动发送。自检只发一帧精简 CoT 验证空口，接收侧尚未实现。");
         chatHint.setTextColor(0xFF78909C);
         chatHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         chatHint.setPadding(0, dp(2), 0, dp(10));

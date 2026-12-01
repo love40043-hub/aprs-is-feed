@@ -48,8 +48,14 @@ public final class AprsChatBridge {
 
     private static final String TAG = "APRSFeed.Chat";
 
-    /** APRS 台站联系人 uid 前缀。 */
-    public static final String UID_PREFIX = "aprs:";
+    /**
+     * 台站联系人 uid 前缀。
+     *
+     * <p>必须与地图标记 uid 同源（{@code AprsIsMapDisplay} 的 {@code APRSIS-<呼号>}）：
+     * ATAK 的联系人只有在能对上地图标记时才认得出「位置」，也才会给出聊天入口；
+     * 早先自造的 {@code aprs:} 前缀与标记对不上，点联系人没有任何反应。</p>
+     */
+    public static final String UID_PREFIX = "APRSIS-";
     /** 「APRS 台站」分组 uid（固定，插件重启后靠它认回自己的组）。 */
     public static final String GROUP_UID = "aprsfeed.stations";
     public static final String GROUP_NAME = "APRS 台站";
@@ -123,7 +129,45 @@ public final class AprsChatBridge {
     /** 建分组 + 挂聊天监听。可重复调用（幂等）。 */
     public void install() {
         ensureGroup();
+        sweepLegacyContacts();
         registerChatListener();
+    }
+
+    /**
+     * 清掉 1.3.2/1.3.3 留下的 {@code aprs:呼号} 联系人。
+     *
+     * <p>那些 contact 的 uid 与地图标记对不上，ATAK 认不出位置，点开没反应；
+     * 换成 {@code APRSIS-} 后旧的留在列表里只会重复、还会让人继续点到死条目。</p>
+     */
+    private void sweepLegacyContacts() {
+        try {
+            GroupContact group = ensureGroup();
+            if (group == null) {
+                return;
+            }
+            Contacts contacts = Contacts.getInstance();
+            java.util.List<String> uids = group.getContactUids();
+            if (uids == null) {
+                return;
+            }
+            java.util.ArrayList<String> legacy = new java.util.ArrayList<>();
+            for (String u : uids) {
+                if (u != null && u.startsWith("aprs:")) {
+                    legacy.add(u);
+                }
+            }
+            for (String u : legacy) {
+                try {
+                    contacts.removeContactByUuid(u);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!legacy.isEmpty()) {
+                env.log("离线消息：清理旧版联系人 " + legacy.size() + " 个（uid 已改为 APRSIS-）");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "sweepLegacy failed: " + t.getMessage());
+        }
     }
 
     public void uninstall() {
@@ -183,7 +227,7 @@ public final class AprsChatBridge {
         }
     }
 
-    /** 取（或建）该呼号对应的 {@code aprs:呼号} 联系人。 */
+    /** 取（或建）该呼号对应的台站联系人（uid 与地图标记一致）。 */
     private IndividualContact station(String call) {
         try {
             Contacts contacts = Contacts.getInstance();
@@ -196,9 +240,15 @@ public final class AprsChatBridge {
             }
             Contact existing = contacts.getContactByUuid(uid);
             if (existing instanceof IndividualContact) {
-                return (IndividualContact) existing;
+                IndividualContact old = (IndividualContact) existing;
+                if (old.getName() == null || old.getName().isEmpty()
+                        || old.getName().equals(uid)) {
+                    old.setName(call);   // 老版本留下的是 uid 当名字，顺手纠正
+                }
+                return old;
             }
             IndividualContact ic = new IndividualContact(uid, call);
+            ic.setName(call);            // 列表里显示呼号，不要显示 uid
             try {
                 ic.addConnector(new PluginConnector(CONNECTOR_TYPE));
             } catch (Throwable ignored) {
@@ -290,12 +340,8 @@ public final class AprsChatBridge {
                 if (d == null) {
                     continue;
                 }
-                if (!d.startsWith(UID_PREFIX)) {
-                    continue;
-                }
-                String call = AprsStationId.normalize(d.substring(UID_PREFIX.length()));
-                if (!AprsStationId.isValid(call)) {
-                    env.log("离线消息：联系人标识非法 " + d);
+                String call = stationCall(d);
+                if (call == null || !AprsStationId.isValid(call)) {
                     continue;
                 }
                 sendText(call, message.trim());
@@ -309,7 +355,46 @@ public final class AprsChatBridge {
         }
     }
 
-    /** 组标准 APRS 短消息并发射；返回是否成功写入电台。 */
+    /**
+     * 从聊天目标 uid 里取出呼号；不是台站联系人返回 null。
+     *
+     * <p>三道判据：当前前缀 {@code APRSIS-}、老版本留下的 {@code aprs:} 前缀（升级兼容）、
+     * 以及联系人身上带 {@code aprs-rf} connector。</p>
+     */
+    private String stationCall(String uid) {
+        if (uid == null || uid.isEmpty()) {
+            return null;
+        }
+        if (uid.startsWith(UID_PREFIX)) {
+            String call = AprsStationId.normalize(uid.substring(UID_PREFIX.length()));
+            return AprsStationId.isValid(call) ? call : null;
+        }
+        if (uid.startsWith("aprs:")) {
+            String call = AprsStationId.normalize(uid.substring(5));
+            return AprsStationId.isValid(call) ? call : null;
+        }
+        try {
+            Contact c = Contacts.getInstance().getContactByUuid(uid);
+            if (c instanceof IndividualContact
+                    && ((IndividualContact) c).hasConnector(CONNECTOR_TYPE)) {
+                String call = AprsStationId.normalize(c.getName());
+                return AprsStationId.isValid(call) ? call : null;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 已建联系人的呼号列表（面板下拉/状态用）。 */
+    public java.util.List<String> stationCalls() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        synchronized (knownStations) {
+            out.addAll(knownStations);
+        }
+        java.util.Collections.sort(out);
+        return out;
+    }
+
     public boolean sendText(String call, String text) {
         String self = AprsStationId.normalize(env.selfStationId());
         if (!AprsStationId.isValid(self)) {
@@ -485,7 +570,9 @@ public final class AprsChatBridge {
     /** 把一条 APRS 短消息注入 ATAK 内置聊天（b-t-f GeoChat）。 */
     private void injectChat(String call, String text) {
         String uid = UID_PREFIX + call;
-        String convId = uid + "@aprs";
+        // 会话 id 直接用联系人 uid：ATAK 的单聊会话就是按对方 uid 建的，
+        // 这样从联系人点进去的会话和收到消息落进来的会话是同一条。
+        String convId = uid;
         String selfUid = selfAtakUid();
         long now = System.currentTimeMillis();
 
