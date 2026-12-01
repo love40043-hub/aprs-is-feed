@@ -318,34 +318,6 @@ public final class AprsIsManager {
         return true;
     }
 
-    /** 面板里的「AX.25 链路自检」按钮（实验特性）。 */
-    public void runAx25SelfTest() {
-        double lat = 0d;
-        double lon = 0d;
-        try {
-            com.atakmap.android.maps.Marker self = mapView != null ? mapView.getSelfMarker() : null;
-            com.atakmap.coremap.maps.coords.GeoPoint p = self != null ? self.getPoint() : null;
-            if (p != null && p.isValid()) {
-                lat = p.getLatitude();
-                lon = p.getLongitude();
-            }
-        } catch (Throwable ignored) {
-        }
-        final String self = selfStationId();
-        final String peer = self;
-        final double flat = lat;
-        final double flon = lon;
-        new Thread(() -> AprsAx25Cot.runSelfTest(
-                frame -> tnc != null && tnc.sendRawBytes(frame),
-                self, peer, flat, flon,
-                new AprsAx25Cot.Logger() {
-                    @Override
-                    public void log(String line) {
-                        appendLog(line);
-                    }
-                }), "APRSFeed-AX25-SelfTest").start();
-    }
-
     /** 面板「打开会话」按钮：直接进与某台站的 ATAK 单聊（会话 id = APRSIS-呼号）。 */
     public void openStationChat(String call) {
         if (chatBridge == null) {
@@ -421,7 +393,6 @@ public final class AprsIsManager {
             sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");
             sb.append(" · 插件通道").append(chatBridge.pluginChatReady() ? "已挂" : "未挂");
             sb.append(" · 聊天库监听").append(chatBridge.dbListenerReady() ? "已挂" : "未挂");
-            sb.append(" · 库轮询").append(chatBridge.pollReady() ? "已开(2.5s)" : "未开");
         }
         if (self.isEmpty()) {
             sb.append("\n未取得呼号：电台 BSS 回读为空或 NOCALL，请在电台里设呼号，或填面板「登录呼号」");

@@ -405,24 +405,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 AprsIsPrefs.getChatOfflineOnly(pluginContext),
                 (b, c) -> AprsIsPrefs.setChatOfflineOnly(pluginContext, c)), matchWrap());
 
-        root.addView(alertBox("实验：AX.25 承载 CoT（测试状态，默认关）",
-                AprsIsPrefs.getAx25CotTest(pluginContext),
-                (b, c) -> AprsIsPrefs.setAx25CotTest(pluginContext, c)), matchWrap());
-
-        Button ax25SelfTest = new Button(pluginContext);
-        ax25SelfTest.setText("AX.25 链路自检（实验）");
-        ax25SelfTest.setTextColor(Color.WHITE);
-        ax25SelfTest.setBackgroundColor(0xFF00695C);
-        ax25SelfTest.setOnClickListener(v -> {
-            if (manager != null) {
-                manager.runAx25SelfTest();
-            }
-        });
-        root.addView(ax25SelfTest, matchWrap());
-
         TextView chatHint = new TextView(pluginContext);
         chatHint.setText("联系人 uid 与地图标记同源（APRSIS-呼号），点开会话即可发消息；"
-                + "点不开时用上面的手动发送。自检只发一帧精简 CoT 验证空口，接收侧尚未实现。");
+                + "点不开时用上面的手动发送。");
         chatHint.setTextColor(0xFF78909C);
         chatHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         chatHint.setPadding(0, dp(2), 0, dp(10));
