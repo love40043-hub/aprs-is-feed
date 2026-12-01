@@ -25,8 +25,8 @@
 
 - `assembleCivRelease` BUILD SUCCESSFUL（1m 16s）。
 - `zipalign -c 4` exit 0；`apksigner verify` exit 0。
-- `aapt2 dump badging`：`versionCode='11400'`、`versionName='1.4.0 (350e0ffa) - [5.6.0]'`。
-- APK 535,128 字节，SHA-256 `fe56005fc5fc57b1095399077882b01e6f8c8d4bcf8d58c8e62a7ac9a2743f2a`。
+- `aapt2 dump badging`：`versionCode='11400'`、`versionName='1.4.0 (d10108d1) - [5.6.0]'`。
+- APK 535,125 字节，SHA-256 `ac775afde4b9c7cb1e8ffc9154cb77b1f80b3f8b7a9d18eef5f3ba8ad4a232ed`。
 - dex 反查：`AX.25 链路自检`、`实验：AX.25 承载 CoT` 均为 0 处；
   `发消息`、`返回主面板`、`发送 APRS 短消息`、`打开与目标呼号的会话` 各 1 处；
   `库轮询`(2)、`聊天库轮询已就绪`(1)、`aprsfeed-is-tx`(1)、`网络 ↑ 发送中`(1) 均在 —— 该留的留、该删的删。
