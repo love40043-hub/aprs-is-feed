@@ -253,22 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
-| 1.4.1 | **网络短信终于能到 + 关显示也报紧急**：①`buildServerFilter` 补 `g/基号*` 组消息过滤（APRS 短消息既没有位置、也不在白名单源站里，只发 `b/`+`r/` 时 aprsc 根本不推）；②删掉读循环里 `!centreValid` 那道闸（无 GPS 时整条数据流被丢光）；③`AprsFeedLineRouter.route(..., allowPositions)`——关「读取服务器数据」只停画台站，网络来的短消息、Mic-E 紧急/优先、SOS/MAYDAY 文本告警照常送达；④收信人判断容忍 `-7`/`-15` 同台站；⑤过滤器改为与上次下发全串比对，改登录呼号/显示呼号也会重下发 || 1.6.5 | **网络短信诊断**：getLoginCall 会回落 N0CALL，1.6.4 拿它做可用判定 → 呼号没填时网络路被静默跳过（LOG 里连一行提示都没有）。新增 getLoginCallRaw（不回落），网络路跳过时明确打 网络短信未发 — …；状态行区分 IS 呼号 未填/已连/校验码空 |
-| 1.6.4 | **网络短信（APRS-IS）与电台短信共存**：同一条会话消息同时尝试两路 —— 电台（`本机>APRS::目标:正文{seq`，KISS 发射）与网络（`IS登录呼号>APRS,TCPIP*::目标:正文{seq`，`AprsIsClient.sendLine`）；哪路没连上就只报该路失败，两路都通就都发；重传只补当初成功的那几路；ack 沿进来的链路回去（RF 收→电台 ack，IS 收→网络 ack）。状态行加「网络短信 已开/关（IS 呼号 X 已连/未连）」，面板加开关 |
-| 1.6.3 | **ACK 序号清洗 + 帧回显解码**：`AprsParser.sanitizeMessageId` 只保留字母数字（0xFF 填充不再变 `ÿ`，对端能匹配 `:ack40` 而不重传）；`TncBluetoothClient.displayLine` 用严格 UTF-8 回解 ISO-8859-1 串，面板原始帧中文不再乱码 |
-| 1.6.2 | **代理拆箱 NPE 修复**：`ChatDatabase.registerChatDatabaseListener` 内部 `ConcurrentLinkedQueue.contains()` 会调 `equals`，1.6.1 的 InvocationHandler 一律 `return null` 导致 `Expected to unbox a boolean`；现按返回类型给默认值（equals/hashCode/toString 单独处理），监听可正常注册 |
-| 1.6.1 | **插件通道广播**：注册 `AtakBroadcast` 接收器（Action=`aprs-rf`，extra `MESSAGE`），ATAK 对带 `PluginConnector` 的联系人发送时直接广播并跳过网络投递；状态行加「插件通道已挂/未挂」；库监听注册补 `setAccessible` 并解包 InvocationTargetException 原因 |
-| 1.6.0 | **会话内发送改轮询**：`handleOutgoing` 统一分流；每 2.5s 轮询 `ChatDatabase.getPersistedConversationIds()` / `getHistory()` 抓本机新消息（首轮只建基线，不重发历史）；状态行加「库轮询已开/未开」；空目标准入提示友好化 |
-| 1.5.0 | **旧会话修复**：旧 `aprs:` 联系人改为全表清理；库监听兼容 `aprs:<呼号>` 会话 id；面板新增「打开与目标呼号的会话」按钮（`openConversation(IndividualContact,true)`），保证会话 id = `APRSIS-呼号` |
-| 1.4.0 | **台站联系人长出聊天气泡**：新增 `GeoChatConnector(udp:127.0.0.1:18087)`，ATAK 聊天列表里台站从「插头」变「气泡」、可开单聊；插件起 UDP 监听收 `b-t-f` CoT（`chatgrp@uid0` + `<remarks>`）转 APRS；启动时给已有台站补连接器；与库监听按 `目标\|正文` 3 秒去重 |
-| 1.3.9 | **聊天室发送接通 + ack 回传**：库监听不再只认 `APRSIS-` 单聊，聊天室消息按 `@呼号 正文` / `呼号: 正文` 寻址，无目标时广播台站分组；入站按 `呼号\|序号` 去重；收到带序号消息自动回 `:ack序号`，消除对端三连重传与三行重复 |
-| 1.3.8 | **会话内发送诊断版**：状态行新增「聊天库监听已挂/未挂」；`onDbChat` 前 20 条事件无条件打印 `聊天库事件：会话=… 发送方=… 文本=…`，用于判断聊天库回调是否存在、ATAK 使用的会话 id 与发送方 uid 实际值。发送逻辑未改 |
-| 1.3.7 | **修「ATAK 联系人会话里发不出、只能用面板保底发」**：反编译确认 `ChatManagerMapComponent` 的 `ChatMessageListener` 只在收到消息时回调（内部方法即 `fireChatMessageReceived`），会话内点击发送根本不经过它。改为反射 + 动态代理注册 `ChatDatabase$ChatDatabaseListener`（包内接口），从 `onConversationChanged(conversationId, bundle)` 中挑出 `conversationId` 以 `APRSIS-` 开头、`senderUid` 为本机、正文非空的条目，按 `messageId` 去重后转成 APRS 短消息发射；`uninstall()` 时注销 |
-| 1.3.6 | **修「面板发不出去」与「收到但聊天里不显示」**：`sendText(...,manual)` 让面板手动发送跳过「仅无网时走 APRS」判据；`NOCALL/N0CALL/NIL/NONE/EMPTY` 视为无效发信标识并按「电台 BSS → 登录呼号 → ATAK 呼号」继续回退，全空时状态行明确提示；入站注入改为派发后 `ChatDatabase.getChatMessageFromEventUID` 回查，未落库则 `addChat` 兜底并打印行数；`__chat@parent` 改回 `RootContactGroup`；`TncBluetoothClient` 暴露最近写失败原因，发送失败日志带帧长与异常内容；面板状态行 2 秒自刷新并显示电台连接状态 |
-| 1.3.5 | **修复「中文发出去变问号」与「收到的消息只进所有聊天室」**：`KissEncoder` 的 INFO 段由 ISO_8859_1 改为 UTF-8，正文按 UTF-8 字节截断 60 字节（中文约 20 字），入站按 UTF-8/GBK 还原；`injectChat` 把 `__chat@chatroom` 从「呼号 (APRS)」改成纯呼号 —— ATAK 的 `ChatMessageParser` 用 `Contacts.getFirstContactWithCallsign(chatroom)` 反查联系人来定会话 id，带后缀就查不到、消息被兜底进「所有聊天室」；同时补 `__chat@senderUid`、`parent` 指向台站分组；`onChatBundle` 增加 conversationId 兜底与未命中诊断日志 |
-| 1.3.4 | **修复「台站联系人点不开、发不了消息」**：1.3.3 的联系人 uid 是自造的 `aprs:<呼号>`，与地图标记 `APRSIS-<呼号>` 对不上，ATAK 认不出位置，行点开无反应、也没有会话入口；名字还回退成 uid 显示。改为 uid 与标记同源 `APRSIS-<呼号>`（点联系人即选中地图台站，会话/详情可打开），`setName(呼号)` 显式命名并纠正老条目，`install()` 清理遗留 `aprs:` 联系人；分流判据扩为三档（`APRSIS-` 前缀 / 旧 `aprs:` 前缀 / `aprs-rf` connector），入站会话 id 直接用联系人 uid；面板新增「发送 APRS 短消息」手动入口（目标呼号 + 内容），联系人点不开时也能发 |
-| 1.3.3 | **修复「地图上已有对方呼号、联系人列表里没有」**：1.3.2 只在收到对方的 APRS 短消息时才建 `aprs:` 联系人，只收到信标时列表为空、没法主动发起第一条消息。改为 RF 收到该台站的任何位置/信标即建进「APRS 台站」分组（`AprsChatBridge.onRadioStation`，内存集合 + `getContactByUuid` 双判重，上限 200 个台站，排除本机电台，仅 RF 来源不碰 APRS-IS 的千级台站）；建联系人与入站注入统一投主线程；面板新增「RF 收到的台站自动加入」开关（默认开），状态行显示「台站 N 个」 |
-| 1.3.2 | **新增「APRS 离线文本消息」**：ATAK 内置聊天里给「APRS 台站」分组（固定 uid `aprsfeed.stations`；联系人 uid `aprs:<呼号>`，带 `aprs-rf` connector）里的联系人发消息，就自动改成标准 APRS 短消息 `<本机>APRS::<地址补空格到9位>:<正文≤60>{序号}` 经蓝牙 KISS TNC 发射；收到 `ack<序号>` / `rej<序号>` 消掉待确认，未确认按 20s / 40s 重传最多 3 次；电台收到的 APRS 短消息组 `b-t-f` GeoChat CoT 经内部 `CotDispatcher` 注入 ATAK 聊天（失败退化为 `ChatDatabase.addChat` 落库），源地址=本机标识的回环帧只取 ack/rej、不注入；分流判据只看 `destinations` 是否带 `aprs:` 前缀，其余消息插件零介入。发信标识按 电台 BSS 呼号 → 登录呼号 → ATAK 呼号 解析，并做 AX.25 字符集校验（`[A-Z0-9]{1,6}(-0..15)`）。面板新增「离线消息（APRS 短消息）」章节：状态行、启用离线消息（默认开）、仅无网时走 APRS（默认关）、实验 AX.25 承载 CoT（测试状态、默认关）、AX.25 链路自检按钮；Manifest 补 `ACCESS_NETWORK_STATE` |
+| 1.4.1 | **网络短信终于能到 + 关显示也报紧急**：①`buildServerFilter` 补 `g/基号*` 组消息过滤（APRS 短消息既没有位置、也不在白名单源站里，只发 `b/`+`r/` 时 aprsc 根本不推）；②删掉读循环里 `!centreValid` 那道闸（无 GPS 时整条数据流被丢光）；③`AprsFeedLineRouter.route(..., allowPositions)`——关「读取服务器数据」只停画台站，网络来的短消息、Mic-E 紧急/优先、SOS/MAYDAY 文本告警照常送达；④收信人判断容忍 `-7`/`-15` 同台站；⑤过滤器改为与上次下发全串比对，改登录呼号/显示呼号也会重下发 
 | 1.3.1 | **修复 Android 12 以下误报「需要附近设备权限」**：`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` 是 API 31 才有的运行时权限，旧代码在 API ≤ 30 上查它恒为 `DENIED`，导致 Android 9 / 10 / 11 用户蓝牙开关和定位都开了、却连不上电台。新增 `BtPerm` 按 `SDK_INT` 分档（≥31 查 `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN`；≤30 查 `BLUETOOTH` + 设备发现查 `ACCESS_FINE_LOCATION` 与系统定位开关；录音统一查 `RECORD_AUDIO`），提示文案按版本区分（API ≤ 30 不再提「附近的设备」这个不存在的开关），改造 `AprsIsManager.startTnc` / `startVoice` 与 `AprsIsDropDownReceiver.refreshBtDevices`；同日把 release 签名改为读取 `keystore.properties`（发行密钥，缺失回落 demo 密钥），新增 `tools/sign-release.ps1` 一键重签 |
 | 1.3.0 | **新增「APRS 紧急告警」**：Mic-E M7 / M6 与 SOS 文本消息（正文前 10 字符）触发；屏幕左下角红字提示层最多叠 3 条 + 地图上报警台站改**红圆白铃铛图标（42×42）**并转红呼号；点击居中并放大到 1 km；M7 / SOS 响 5 声（间隔 1 秒）+ 振动，**节流按呼号各自 3 分钟**，M6 静默；报警音走**媒体通道**，三选（内置双音 / 内置脉冲 / 系统提示音）；告警条目 **10 分钟**自动消失；LOG 红 / 橙着色；完整原文进 ATAK 消息窗口会话；SOS 无坐标时**每条**标注「（地图上次位置）」；修掉会话标题 `<unknown>` 与「只显示一条」（新消息广播改走 ATAK 进程内 `AtakBroadcast`）；面板去掉测试按钮与两个总开关，功能固定开启 |
 | 1.2.5 | **新增「APRS 站点轨迹」**（设置面板开关，**默认关**，打开之前收到的坐标不补画）：把每个站点（呼号 + SSID 整串，`-1` 与 `-7` 各一条线）收到的历次坐标连成实线，RF 与 APRS-IS 两个来源都算；**零门槛**——收到坐标就落点，只有「与上一点相距 <0.5 米」才跳过，不设距离门槛 / 时间门槛 / 跳点闸 / 点数上限，轨迹无独立 TTL，**站点 61 分钟老化消失时轨迹与数据一并删除**；每个站点一条线且各自配色（可用色相 76–164° 与 208–352° 接成一条 232° 连续色域，让开路径连线已用的橙红 / 黄 / 青蓝各 ≥22°；哈希只定起点、不定色带，沿整段按 45° 一档择位，5 站以上按 15° 细扫兜底）；轨迹点临时落盘 `aprsfeed_tracks/<呼号>.csv`，进程重启后接回；轨迹与「RF 路径连线」是两套独立折线与 UID |
@@ -281,23 +266,9 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 | 1.1.0 | 新增：N76 蓝牙 KISS TNC 电台接入（RF 信标上地图）、APRS 网关（RF→IS 上传）、语音网关（蓝牙音频双向）、PTT 上方当前信道/频率显示（READ_SETTINGS 实时同步）；KISS 帧独立工作线程处理（多网关全开读链路不阻塞）、换信道实时显示（poke / READ_SETTINGS / 失败退避重试） |
 | 1.0.x | 纯接收型 APRS-IS 位置信标：服务器自定义（IPv6 优先 + IPv4 回退）、登录呼号/Passcode、呼号过滤、标准 APRS 符号图标、断线重连、过期清理 |
 
-## 验证记录（1.2.2 / 1.2.3 / 1.2.4 / 1.2.5 / 1.3.1 / 1.3.2，本机与真机）
+## 验证记录（1.2.2 / 1.2.3 / 1.2.4 / 1.2.5 / 1.3.1，本机与真机）
 
-- 1.3.2 本机编译校验（2026-11-30）：android-36 `android.jar` + ATAK `main.jar` + `R.java`/`BuildConfig.java` 桩，全量 `javac` 通过（EXIT=0，仅有 deprecation 提示）；`assembleCivRelease`（空映射占位）通过
-- 1.3.2 发行版产物（2026-11-30）：`versionCode 10302`、`versionName 1.3.2 (635afee1) - [5.6.0]`；`apksigner verify` 通过，证书 SHA-256 与 1.3.1 白名单登记值一致；`aapt2 dump badging` 确认 `ACCESS_NETWORK_STATE` 已声明
-- 1.3.2 真机首测（2026-12-01）：地图上已显示对端电台呼号、联系人列表却没有该台站 —— 定位为「只在收到短消息时建联系人」的设计缺口，由 1.3.3 修复；入站/出站链路待 1.3.3 复测
-- 1.3.3 真机首测（2026-12-01）：联系人已能建进「APRS 台站」分组，但条目点不开、无法发消息（uid 为 `aprs:<呼号>`、显示名也是 uid）—— 由 1.3.4 修复
-- 1.3.4 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10304`，`apksigner verify` 与 `zipalign -c 4` 通过
-- 1.3.5 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10305`，`apksigner verify` 与 `zipalign -c 4` 通过；中文编码与会话归属待真机复测
-- 1.3.6 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10306`，`apksigner verify` 与 `zipalign -c 4` 通过；面板发送与入站落库待真机复测
-- 1.3.7 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10307`，`apksigner verify` 与 `zipalign -c 4` 通过；会话内发送待真机复测
-- 1.3.8 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10308`，`apksigner verify` 与 `zipalign -c 4` 通过；诊断输出待真机复测
-- 1.3.9 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`parseAddressed` 用例实测（`@N0ABC-7 你好`→N0ABC-7、`N0ABC-7: hi`→N0ABC-7、`测试一下`/`Roger Roger`/`hello world`→null）；`assembleCivRelease` 通过，`versionCode 10309`，验签与 `zipalign -c 4` 通过；真机待复测
-- 1.4.0 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10400`，验签与 `zipalign -c 4` 通过；气泡/CoT 通道需真机复测
-- 1.5.0 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10500`，验签与 `zipalign -c 4` 通过；旧会话转 APRS 与「打开会话」需真机复测
-- 1.3.3 本机编译校验（2026-12-01）：全量 `javac`（android-36 `android.jar` + `main.jar` + 桩）EXIT=0；`assembleCivRelease`（空映射占位）通过，`versionCode 10303`、`versionName 1.3.3`，`apksigner verify` 与 `zipalign -c 4` 通过
 -
-- 1.3.2 真机实测：待 2026-12-01 用两台设备 + VR-N76 验证（入站注入、出站发射与 ack、非 APRS 联系人零介入、AX.25 自检）
 - 1.3.1 蓝牙权限修复实测（2026-11-26，两台真机 + 威诺 VR-N76）：**Android 9** 与 **Android 12** 均通过
   —— 蓝牙 SPP 连接、信道名称/频率显示、RF 信标上地图、语音网关四项全通；Android 9 上不再出现「附近设备权限」提示
 - 1.3.1 本机编译校验：android-36 `android.jar` + `main.jar` + aapt2 生成 `R.java`，全量 `javac` 通过（110 个 class）
@@ -395,7 +366,3 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
   间来回跳，轨迹表现为 20 米级的"小毛球"；压缩格式只有 ±2–5 m GPS 抖动。市区放大能看见，不影响
   「走过哪、在哪拐弯」的判读。另外去掉跳点闸后，APRS-IS 登录时的 initial 回放与 GPS 冷启动漂移
   会拉出一两条横跨很远的直线，这是预期行为。
-- 1.6.0 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10600`，验签与 `zipalign -c 4` 通过；「会话里发出 → 轮询抓到 → 转 APRS」需真机复测
-- 1.6.1 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10601`，验签与 `zipalign -c 4` 通过；「会话发送 → 插件通道广播 → 电台发射」需真机复测
-- 1.6.2 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10602`，验签与 `zipalign -c 4` 通过；「监听挂上 + 会话发送发射」需真机复测
-- 1.6.3 本机校验（2026-12-01）：`javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10603`，验签与 `zipalign -c 4` 通过；`parseMessage` 用例：`{40`+0xFF×2 → `id=[40]`、`text=[测试]`，`{a1}` → `a1`

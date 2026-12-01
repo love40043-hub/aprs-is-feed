@@ -1,2 +1,0 @@
-2776ebb4d7376f39473cb4a92319ef5437bde3174fef586c99a438a0abea6a2c  APRS-IS-Feed-1.6.5-Feed-5.6.0-source-clean.zip
-4a38567b812d7b1250a8f27f747af94dcd03eebce57216425cfd04ca9294eaec  ATAK-Plugin-APRSFeed-1.6.5-civ-release.apk
