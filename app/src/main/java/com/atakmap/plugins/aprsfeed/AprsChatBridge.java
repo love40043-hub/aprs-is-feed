@@ -96,6 +96,12 @@ public final class AprsChatBridge {
     private boolean chatListenerRegistered;
     private int seqCounter = 0;
 
+    /** 聊天库变更监听（反射注册的包内接口实现，必须强引用防被 GC）。 */
+    private Object dbListenerProxy;
+    private Class<?> dbListenerIface;
+    /** 已转成 APRS 的会话消息 id，防止同一条被重复处理。 */
+    private final java.util.Set<String> seenChatSends = new java.util.LinkedHashSet<>();
+
     /** 待确认消息：key = 呼号|序号。 */
     private final Map<String, Pending> pending = new LinkedHashMap<>();
 
@@ -131,6 +137,7 @@ public final class AprsChatBridge {
         ensureGroup();
         sweepLegacyContacts();
         registerChatListener();
+        registerDbListener();
     }
 
     /**
@@ -180,6 +187,99 @@ public final class AprsChatBridge {
             Log.w(TAG, "unregister failed: " + t.getMessage());
         }
         chatListenerRegistered = false;
+        unregisterDbListener();
+    }
+
+    // ------------------------------------------------- 会话内发送（聊天库监听）
+
+    /**
+     * ATAK 的 {@code ChatMessageListener} 只在「收到消息」时回调
+     * （内部方法就叫 fireChatMessageReceived），从会话里点发送根本不经过它——
+     * 这就是「联系人会话里发不出」的真正原因。
+     *
+     * <p>改挂 {@code ChatDatabase} 的库变更监听：ATAK 把用户发出的消息写进
+     * chat DB 时同样会回调，我们从中挑出「会话 id 是 APRSIS-*、发送方是本机」
+     * 的条目转成 APRS 短消息。该监听接口是包内可见的，只能反射 + 动态代理。</p>
+     */
+    private void registerDbListener() {
+        if (dbListenerProxy != null) {
+            return;
+        }
+        try {
+            Class<?> iface = Class.forName("com.atakmap.android.chat.ChatDatabase$ChatDatabaseListener");
+            java.lang.reflect.InvocationHandler handler = (proxy, method, args) -> {
+                try {
+                    if ("onConversationChanged".equals(method.getName())
+                            && args != null && args.length >= 2) {
+                        onDbChat(args[0] instanceof String ? (String) args[0] : null,
+                                args[1] instanceof Bundle ? (Bundle) args[1] : null);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "db listener: " + t.getMessage());
+                }
+                return null;
+            };
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
+                    iface.getClassLoader(), new Class<?>[]{iface}, handler);
+            ChatDatabase.class.getMethod("registerChatDatabaseListener", iface)
+                    .invoke(ChatDatabase.getInstance(context), proxy);
+            dbListenerIface = iface;
+            dbListenerProxy = proxy;
+            env.log("离线消息：已挂聊天库监听（会话内发送将走电台）");
+        } catch (Throwable t) {
+            env.log("离线消息：挂聊天库监听失败 — " + t);
+        }
+    }
+
+    private void unregisterDbListener() {
+        Object proxy = dbListenerProxy;
+        Class<?> iface = dbListenerIface;
+        dbListenerProxy = null;
+        dbListenerIface = null;
+        if (proxy == null || iface == null) {
+            return;
+        }
+        try {
+            ChatDatabase.class.getMethod("unregisterChatDatabaseListener", iface)
+                    .invoke(ChatDatabase.getInstance(context), proxy);
+        } catch (Throwable t) {
+            Log.w(TAG, "db unregister failed: " + t.getMessage());
+        }
+    }
+
+    /** 一条消息落进聊天库：只处理「本机在 APRSIS-* 会话里发出的」那些。 */
+    private void onDbChat(String convId, Bundle b) {
+        if (b == null || convId == null || !convId.startsWith(UID_PREFIX)) {
+            return;
+        }
+        String text = b.getString("message");
+        if (text == null || text.trim().isEmpty()) {
+            return;
+        }
+        String senderUid = b.getString("senderUid");
+        String self = selfAtakUid();
+        // 对方发来的（以及插件兜底补写的）senderUid 都是台站 uid，这里一律放过
+        if (senderUid != null && !senderUid.isEmpty() && !senderUid.equals(self)) {
+            return;
+        }
+        String call = convId.substring(UID_PREFIX.length());
+        if (!AprsStationId.isValid(call)) {
+            return;
+        }
+        String mid = b.getString("messageId");
+        if (mid != null) {
+            synchronized (seenChatSends) {
+                if (!seenChatSends.add(mid)) {
+                    return;
+                }
+                if (seenChatSends.size() > 64) {
+                    seenChatSends.clear();
+                    seenChatSends.add(mid);
+                }
+            }
+        }
+        env.log("离线消息：会话内发送 → 转 APRS（" + call + "）");
+        sendText(call, text.trim());
     }
 
     private void registerChatListener() {
