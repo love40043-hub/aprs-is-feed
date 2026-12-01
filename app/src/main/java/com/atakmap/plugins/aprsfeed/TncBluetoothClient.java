@@ -343,7 +343,30 @@ public final class TncBluetoothClient {
         if (u != null) {
             u.send(line);
         }
-        fireLog(line);
+        fireLog(displayLine(line));
+    }
+
+    /**
+     * 把 KISS 解出来的一行（内部按 ISO-8859-1 逐字节保留）换成给人看的字符串。
+     *
+     * <p>APRS 短消息正文是 UTF-8 字节，直接按 ISO-8859-1 打印就是「姍姗癫…」这种乱码；
+     * 这里把字符串再压回字节、按 UTF-8 严格解码，成功才用新串，否则保留原样
+     * （纯 ASCII 或根本不是 UTF-8 的帧不受影响）。</p>
+     */
+    static String displayLine(String line) {
+        if (line == null || line.isEmpty()) {
+            return line;
+        }
+        try {
+            byte[] raw = line.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+            java.nio.charset.CharsetDecoder dec = java.nio.charset.StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+            return dec.decode(java.nio.ByteBuffer.wrap(raw)).toString();
+        } catch (Exception e) {
+            return line;
+        }
     }
 
     /**

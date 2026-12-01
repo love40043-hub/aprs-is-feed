@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.6.2**（修掉反射代理的拆箱 NPE，聊天库监听终于能挂上；插件通道广播仍为主路，库轮询保留兜底，详见 [`RELEASE-1.6.2.md`](RELEASE-1.6.2.md)）
+- 当前版本：**1.6.3**（修 ACK 序号被 0xFF 填充污染（`40ÿ`）、面板原始帧中文乱码；收发链路已在 1.6.2 真机验证通过，详见 [`RELEASE-1.6.3.md`](RELEASE-1.6.3.md)）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -253,6 +253,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.6.3 | **ACK 序号清洗 + 帧回显解码**：`AprsParser.sanitizeMessageId` 只保留字母数字（0xFF 填充不再变 `ÿ`，对端能匹配 `:ack40` 而不重传）；`TncBluetoothClient.displayLine` 用严格 UTF-8 回解 ISO-8859-1 串，面板原始帧中文不再乱码 |
 | 1.6.2 | **代理拆箱 NPE 修复**：`ChatDatabase.registerChatDatabaseListener` 内部 `ConcurrentLinkedQueue.contains()` 会调 `equals`，1.6.1 的 InvocationHandler 一律 `return null` 导致 `Expected to unbox a boolean`；现按返回类型给默认值（equals/hashCode/toString 单独处理），监听可正常注册 |
 | 1.6.1 | **插件通道广播**：注册 `AtakBroadcast` 接收器（Action=`aprs-rf`，extra `MESSAGE`），ATAK 对带 `PluginConnector` 的联系人发送时直接广播并跳过网络投递；状态行加「插件通道已挂/未挂」；库监听注册补 `setAccessible` 并解包 InvocationTargetException 原因 |
 | 1.6.0 | **会话内发送改轮询**：`handleOutgoing` 统一分流；每 2.5s 轮询 `ChatDatabase.getPersistedConversationIds()` / `getHistory()` 抓本机新消息（首轮只建基线，不重发历史）；状态行加「库轮询已开/未开」；空目标准入提示友好化 |
@@ -395,3 +396,4 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 - 1.6.0 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10600`，验签与 `zipalign -c 4` 通过；「会话里发出 → 轮询抓到 → 转 APRS」需真机复测
 - 1.6.1 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10601`，验签与 `zipalign -c 4` 通过；「会话发送 → 插件通道广播 → 电台发射」需真机复测
 - 1.6.2 本机编译校验（2026-12-01）：全量 `javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10602`，验签与 `zipalign -c 4` 通过；「监听挂上 + 会话发送发射」需真机复测
+- 1.6.3 本机校验（2026-12-01）：`javac` EXIT=0；`assembleCivRelease` 通过，`versionCode 10603`，验签与 `zipalign -c 4` 通过；`parseMessage` 用例：`{40`+0xFF×2 → `id=[40]`、`text=[测试]`，`{a1}` → `a1`

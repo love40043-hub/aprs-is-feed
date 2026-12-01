@@ -652,13 +652,36 @@ public class AprsParser {
         // Check for message ID (after '{')
         int idIdx = messageText.lastIndexOf('{');
         if (idIdx >= 0) {
-            msg.messageId = messageText.substring(idIdx + 1);
+            msg.messageId = sanitizeMessageId(messageText.substring(idIdx + 1));
             msg.message = messageText.substring(0, idIdx);
         } else {
             msg.message = messageText;
         }
 
         return msg;
+    }
+
+    /**
+     * 报文号只保留字母数字。
+     *
+     * <p>真机上收到过 {@code :BG6KYT-7 :测试{40} + 尾部填充 0xFF 的帧，
+     * KISS 解码按 ISO-8859-1 逐字节保留，填充字节变成 {@code \u00FF}，
+     * 于是 messageId 成了 {@code "40ÿ"}，回出去的 ack 成了 {@code :ack40ÿ}，
+     * 对端永远匹配不上、一直 20s/40s 重传。这里把非字母数字一律剥掉。</p>
+     */
+    static String sanitizeMessageId(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            boolean ok = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+            if (ok) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     /** Payload bytes for logging (third-party inner uses UTF-8). */
