@@ -336,7 +336,9 @@ public final class AprsIsManager {
         }
         String c = AprsStationId.normalize(call);
         if (!AprsStationId.isValid(c)) {
-            appendLog("离线消息：目标标识不合法（" + c + "）");
+            appendLog(c == null || c.isEmpty()
+                    ? "离线消息：请先在上面的目标呼号框里填呼号（如 BG6KYT-1），再点打开会话"
+                    : "离线消息：目标标识不合法（" + c + "）");
             return;
         }
         chatBridge.openChat(c);
@@ -389,6 +391,7 @@ public final class AprsIsManager {
         if (chatBridge != null) {
             sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");
             sb.append(" · 聊天库监听").append(chatBridge.dbListenerReady() ? "已挂" : "未挂");
+            sb.append(" · 库轮询").append(chatBridge.pollReady() ? "已开(2.5s)" : "未开");
         }
         if (self.isEmpty()) {
             sb.append("\n未取得呼号：电台 BSS 回读为空或 NOCALL，请在电台里设呼号，或填面板「登录呼号」");

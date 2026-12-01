@@ -115,6 +115,19 @@ public final class AprsChatBridge {
     private Thread chatSocketThread;
     private volatile DatagramSocket chatSocket;
     private volatile boolean chatSocketRunning;
+    /** 抬头：轮询兜底开关与基线状态。 */
+    private boolean polling;
+    private boolean pollBaselineDone;
+    private final Runnable pollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!polling) {
+                return;
+            }
+            pollChatDb();
+            ui.postDelayed(this, 2500L);
+        }
+    };
     /** 聊天库事件探针计数（只记前 20 条，避免刷屏）。 */
     private int dbProbeCount;
 
@@ -156,6 +169,105 @@ public final class AprsChatBridge {
         registerDbListener();
         startChatSocket();
         retrofitChatConnectors();
+        startDbPolling();
+    }
+
+    // ------------------------------------------------- 聊天库轮询（1.6.0 兜底）
+
+    /**
+     * 有些机型/版本上 {@code ChatDatabase} 的变更回调压根不触发（1.5.0 真机就是
+     * 这种情况：会话里的字进去了，LOG 里一条库事件都没有）。所以再加一道不依赖
+     * 回调的兜底：每 2.5 秒读一次聊天库历史，把「新出现的、本机发出的」消息挑出来。
+     * 首次运行时只做基线，不会把旧消息重发。
+     */
+    private void startDbPolling() {
+        if (polling) {
+            return;
+        }
+        polling = true;
+        ui.postDelayed(pollRunnable, 2500L);
+    }
+
+    private void stopDbPolling() {
+        polling = false;
+    }
+
+    /** 面板状态行用：轮询是否在跑、基线是否已建好。 */
+    public boolean pollReady() {
+        return polling && pollBaselineDone;
+    }
+
+    private void pollChatDb() {
+        try {
+            Object db = ChatDatabase.getInstance(context);
+            if (db == null) {
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            List<String> convs = (List<String>) ChatDatabase.class
+                    .getMethod("getPersistedConversationIds").invoke(db);
+            if (convs == null) {
+                return;
+            }
+            int fresh = 0;
+            int scanned = 0;
+            for (String conv : convs) {
+                if (conv == null || conv.isEmpty()) {
+                    continue;
+                }
+                if (scanned++ > 20) {
+                    break; // 会话太多时只扫前 20 个，避免拖慢主线程
+                }
+                @SuppressWarnings("unchecked")
+                List<Bundle> history = (List<Bundle>) ChatDatabase.class
+                        .getMethod("getHistory", String.class).invoke(db, conv);
+                if (history == null) {
+                    continue;
+                }
+                int from = Math.max(0, history.size() - 20);   // 只比最近 20 条
+                for (int i = from; i < history.size(); i++) {
+                    Bundle b = history.get(i);
+                    if (b == null) {
+                        continue;
+                    }
+                    String mid = b.getString("messageId");
+                    String text = b.getString("message");
+                    String sender = b.getString("senderUid");
+                    if (text == null || text.trim().isEmpty()) {
+                        continue;
+                    }
+                    boolean isNew;
+                    synchronized (seenChatSends) {
+                        if (mid != null) {
+                            isNew = seenChatSends.add(mid);
+                            if (seenChatSends.size() > 256) {
+                                seenChatSends.clear();
+                                seenChatSends.add(mid);
+                            }
+                        } else {
+                            isNew = false;
+                        }
+                    }
+                    if (!isNew) {
+                        continue;
+                    }
+                    if (!pollBaselineDone) {
+                        continue; // 首次运行只建基线
+                    }
+                    fresh++;
+                    handleOutgoing(conv, sender, text, mid);
+                }
+            }
+            if (!pollBaselineDone) {
+                pollBaselineDone = true;
+                env.log("离线消息：聊天库轮询已就绪（会话 " + convs.size()
+                        + " 个，之后的新消息会自动转 APRS）");
+            } else if (fresh > 0) {
+                env.log("离线消息：轮询到 " + fresh + " 条新消息");
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "poll db: " + t.getMessage());
+        }
     }
 
     /** 给「APRS 台站」分组里已有的联系人都补上聊天气泡（1.4.0 迁移旧数据）。 */
@@ -244,6 +356,7 @@ public final class AprsChatBridge {
         chatListenerRegistered = false;
         unregisterDbListener();
         stopChatSocket();
+        stopDbPolling();
     }
 
     // ------------------------------------------------- 台站联系人的聊天连接器（1.4.0）
@@ -475,6 +588,11 @@ public final class AprsChatBridge {
             String hint = text == null ? "(空)" : (text.length() > 12 ? text.substring(0, 12) + "…" : text);
             env.log("聊天库事件：会话=" + convId + " 发送方=" + senderUid + " 文本=" + hint);
         }
+        handleOutgoing(convId, senderUid, text, b.getString("messageId"));
+    }
+
+    /** 一条本机会话消息的分流与发射（库事件与轮询共用）。 */
+    private void handleOutgoing(String convId, String senderUid, String text, String mid) {
         if (convId == null || text == null || text.trim().isEmpty()) {
             return;
         }
@@ -483,7 +601,6 @@ public final class AprsChatBridge {
         if (senderUid != null && !senderUid.isEmpty() && !senderUid.equals(self)) {
             return;
         }
-        String mid = b.getString("messageId");
         if (mid != null) {
             synchronized (seenChatSends) {
                 if (!seenChatSends.add(mid)) {
