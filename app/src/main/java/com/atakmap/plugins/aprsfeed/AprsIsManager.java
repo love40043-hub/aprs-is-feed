@@ -318,7 +318,7 @@ public final class AprsIsManager {
         return true;
     }
 
-    /** 面板「打开会话」按钮：直接进与某台站的 ATAK 单聊（会话 id = APRSIS-呼号）。 */
+    /** 「发消息」页：进与某台站的 ATAK 单聊（会话 id = APRSIS-呼号）。 */
     public void openStationChat(String call) {
         if (chatBridge == null) {
             installChatBridge();
@@ -337,8 +337,9 @@ public final class AprsIsManager {
         chatBridge.openChat(c);
     }
 
-    /** 面板「离线消息」里的手动发送：不走 ATAK 聊天，直接组 APRS 短消息发出去。 */
-    public void sendAprsText(String call, String text) {        if (chatBridge == null) {
+    /** 「发消息」页：不走 ATAK 聊天，直接组 APRS 短消息发出去。 */
+    public void sendAprsText(String call, String text) {
+        if (chatBridge == null) {
             installChatBridge();
         }
         if (chatBridge == null) {
@@ -393,6 +394,7 @@ public final class AprsIsManager {
             sb.append(" · 台站 ").append(chatBridge.stationCount()).append(" 个");
             sb.append(" · 插件通道").append(chatBridge.pluginChatReady() ? "已挂" : "未挂");
             sb.append(" · 聊天库监听").append(chatBridge.dbListenerReady() ? "已挂" : "未挂");
+            sb.append(" · 库轮询").append(chatBridge.pollReady() ? "已开(2.5s)" : "未开");
         }
         if (self.isEmpty()) {
             sb.append("\n未取得呼号：电台 BSS 回读为空或 NOCALL，请在电台里设呼号，或填面板「登录呼号」");

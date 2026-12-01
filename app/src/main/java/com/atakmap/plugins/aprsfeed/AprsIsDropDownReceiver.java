@@ -161,6 +161,11 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     // ---------------------------------------------------------------------
 
     private View settingsView;
+    /** 独立的「发消息」页（目标呼号 + 内容），不再挤在设置里。 */
+    private View sendView;
+    private EditText sendCallField;
+    private EditText sendMsgField;
+    private TextView sendStatusView;
 
     /** Opens the 设置 sub-panel (server/port/login/passcode/filter/range/FMO). */
     private void showSettings() {
@@ -176,10 +181,125 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private void backToMain() {
         saveFromFields();
         toast("设置已保存");
+        showMainPanel();
+    }
+
+    private void showMainPanel() {
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
                 false, this);
+    }
+
+    /** Opens the standalone 发消息 page (不再挤在设置里). */
+    private void showSendPage() {
+        ensureSendPanel();
+        showDropDown(sendView,
+                HALF_WIDTH, FULL_HEIGHT,
+                FULL_WIDTH, HALF_HEIGHT,
+                false, this);
+    }
+
+    /** Builds the standalone 发消息 page: 目标呼号 + 内容 + 发送 / 打开会话. */
+    private void ensureSendPanel() {
+        if (sendView != null) {
+            return;
+        }
+        ScrollView scroll = new ScrollView(pluginContext);
+        LinearLayout root = new LinearLayout(pluginContext);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        TextView title = new TextView(pluginContext);
+        title.setText("发消息（APRS 短消息）");
+        title.setTextColor(0xFF00BCD4);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        root.addView(title, matchWrap());
+
+        TextView sub = new TextView(pluginContext);
+        sub.setText("不经过 ATAK 会话，直接组一条 APRS 短消息发出：电台连着就走电台，"
+                + "APRS-IS 连着时同一条也上网。");
+        sub.setTextColor(LABEL_COLOR);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setPadding(0, dp(2), 0, dp(10));
+        root.addView(sub, matchWrap());
+
+        Button back = new Button(pluginContext);
+        back.setText("返回主面板");
+        back.setTextColor(Color.WHITE);
+        back.setBackgroundColor(0xFF455A64);
+        back.setOnClickListener(v -> showMainPanel());
+        root.addView(back, matchWrap());
+
+        root.addView(buildLabel("目标呼号（带 SSID，如 BH6IDD-1 / BG6KYT-1）"), matchWrap());
+        sendCallField = new EditText(pluginContext);
+        sendCallField.setTextColor(EDIT_TEXT_COLOR);
+        sendCallField.setHint("目标呼号，如 BH6IDD-1");
+        sendCallField.setHintTextColor(0xFF78909C);
+        sendCallField.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        sendCallField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        root.addView(sendCallField, matchWrap());
+
+        root.addView(buildLabel("消息内容（≤60 字符）"), matchWrap());
+        sendMsgField = new EditText(pluginContext);
+        sendMsgField.setTextColor(EDIT_TEXT_COLOR);
+        sendMsgField.setHint("消息内容（≤60 字符）");
+        sendMsgField.setHintTextColor(0xFF78909C);
+        sendMsgField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        root.addView(sendMsgField, matchWrap());
+
+        Button sendBtn = new Button(pluginContext);
+        sendBtn.setText("发送 APRS 短消息");
+        sendBtn.setTextColor(Color.WHITE);
+        sendBtn.setBackgroundColor(0xFF00796B);
+        sendBtn.setOnClickListener(v -> {
+            if (manager == null) {
+                return;
+            }
+            String call = sendCallField.getText().toString().trim();
+            String text = sendMsgField.getText().toString();
+            manager.sendAprsText(call, text);
+            if (!text.trim().isEmpty()) {
+                toast("已提交发送（结果见主面板 LOG）");
+            }
+            sendMsgField.setText("");
+        });
+        root.addView(sendBtn, matchWrap());
+
+        Button openChatBtn = new Button(pluginContext);
+        openChatBtn.setText("打开与目标呼号的会话");
+        openChatBtn.setTextColor(Color.WHITE);
+        openChatBtn.setBackgroundColor(0xFF00695C);
+        openChatBtn.setOnClickListener(v -> {
+            if (manager == null) {
+                return;
+            }
+            manager.openStationChat(sendCallField.getText().toString().trim());
+            showMainPanel();
+        });
+        root.addView(openChatBtn, matchWrap());
+
+        sendStatusView = new TextView(pluginContext);
+        sendStatusView.setTextColor(0xFF80CBC4);
+        sendStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sendStatusView.setPadding(0, dp(6), 0, dp(4));
+        sendStatusView.setText("发送结果：主面板 LOG 里看「离线 ↓ / 网络 ↑」两行");
+        root.addView(sendStatusView, matchWrap());
+
+        TextView hint = new TextView(pluginContext);
+        hint.setText("台站联系人点得开时，直接在会话里打字就行——这里只是联系人点不开、"
+                + "或者要临时给陌生呼号发一句时的入口。");
+        hint.setTextColor(0xFF78909C);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hint.setPadding(0, dp(2), 0, dp(10));
+        root.addView(hint, matchWrap());
+
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        sendView = scroll;
     }
 
     /** Builds the 设置 sub-panel with all network/APRS-IS fields. */
@@ -339,51 +459,6 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         root.addView(chatStatusLine, matchWrap());
 
-        // 手动发送：联系人点不开/不方便时，直接在面板里发一条 APRS 短消息
-        final EditText aprsCallInput = new EditText(pluginContext);
-        aprsCallInput.setHint("目标呼号，如 BH6IDD-1");
-        aprsCallInput.setHintTextColor(0xFF78909C);
-        aprsCallInput.setTextColor(Color.WHITE);
-        aprsCallInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        aprsCallInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        root.addView(aprsCallInput, matchWrap());
-
-        final EditText aprsMsgInput = new EditText(pluginContext);
-        aprsMsgInput.setHint("消息内容（≤60 字符）");
-        aprsMsgInput.setHintTextColor(0xFF78909C);
-        aprsMsgInput.setTextColor(Color.WHITE);
-        aprsMsgInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        root.addView(aprsMsgInput, matchWrap());
-
-        Button aprsSendBtn = new Button(pluginContext);
-        aprsSendBtn.setText("发送 APRS 短消息");
-        aprsSendBtn.setTextColor(Color.WHITE);
-        aprsSendBtn.setBackgroundColor(0xFF00796B);
-        aprsSendBtn.setOnClickListener(v -> {
-            if (manager == null) {
-                return;
-            }
-            manager.sendAprsText(aprsCallInput.getText().toString().trim(),
-                    aprsMsgInput.getText().toString());
-            aprsMsgInput.setText("");
-        });
-        root.addView(aprsSendBtn, matchWrap());
-
-        // 直接进 ATAK 单聊：联系人在列表里点开的若还是旧 aprs: 会话，ATAK 会
-        // 把收件人当成不存在而丢掉；从这里进，会话 id 一定是 APRSIS-呼号。
-        Button aprsOpenChatBtn = new Button(pluginContext);
-        aprsOpenChatBtn.setText("打开与目标呼号的会话");
-        aprsOpenChatBtn.setTextColor(Color.WHITE);
-        aprsOpenChatBtn.setBackgroundColor(0xFF455A64);
-        aprsOpenChatBtn.setOnClickListener(v -> {
-            if (manager == null) {
-                return;
-            }
-            manager.openStationChat(aprsCallInput.getText().toString().trim());
-        });
-        root.addView(aprsOpenChatBtn, matchWrap());
-
         root.addView(alertBox("启用离线消息：APRS 台站分组里的联系人走电台",
                 AprsIsPrefs.getChatEnabled(pluginContext),
                 (b, c) -> {
@@ -407,7 +482,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
         TextView chatHint = new TextView(pluginContext);
         chatHint.setText("联系人 uid 与地图标记同源（APRSIS-呼号），点开会话即可发消息；"
-                + "点不开时用上面的手动发送。");
+                + "会话点不开时，到「APRS 台站」分组里重新点该台站。");
         chatHint.setTextColor(0xFF78909C);
         chatHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         chatHint.setPadding(0, dp(2), 0, dp(10));
@@ -704,17 +779,34 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         subtitle.setPadding(0, dp(2), 0, dp(10));
         body.addView(subtitle, matchWrap());
 
-        // 设置 sub-panel entry (server/port/login/passcode/filter/range/FMO)
+        // 两个独立子页：发消息 / 设置（不再把手动发送挤进设置页）
+        LinearLayout entryRow = new LinearLayout(pluginContext);
+        entryRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button sendButton = new Button(pluginContext);
+        sendButton.setText("发消息");
+        sendButton.setTextColor(Color.WHITE);
+        sendButton.setBackgroundColor(0xFF00695C);
+        sendButton.setOnClickListener(v -> showSendPage());
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.rightMargin = dp(6);
+        entryRow.addView(sendButton, slp);
+
         Button settingsButton = new Button(pluginContext);
         settingsButton.setText("设置");
         settingsButton.setTextColor(Color.WHITE);
         settingsButton.setBackgroundColor(0xFF37474F);
         settingsButton.setOnClickListener(v -> showSettings());
-        body.addView(settingsButton, matchWrap());
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        glp.leftMargin = dp(6);
+        entryRow.addView(settingsButton, glp);
+        body.addView(entryRow, matchWrap());
 
         TextView settingsHint = new TextView(pluginContext);
-        settingsHint.setText("网络设置：服务器 / 端口 / 呼号 / 验证码 / "
-                + "显示呼号过滤 / 屏蔽 FMO / 范围 / APRS 中继 / 双向网关");
+        settingsHint.setText("「发消息」单独一页（目标呼号 + 内容）；"
+                + "「设置」放服务器 / 呼号 / 验证码 / 过滤 / 范围 / 中继等参数");
         settingsHint.setTextColor(0xFF78909C);
         settingsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         settingsHint.setPadding(0, dp(2), 0, dp(10));
