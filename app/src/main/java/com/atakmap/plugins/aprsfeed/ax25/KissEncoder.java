@@ -89,7 +89,10 @@ public final class KissEncoder {
         }
         ax25.write(AX25_UI);
         ax25.write(AX25_PID);
-        byte[] infoBytes = info.getBytes(StandardCharsets.ISO_8859_1);
+        // 信息段按 UTF-8 写：纯 ASCII 时与原 ISO-8859-1 完全一致，中文则原样送出
+        // （APRS 规范只规定 ASCII，中文属于“两端都支持 UTF-8 才能看懂”的实践做法；
+        //  早先用 ISO-8859-1 会把每个中文字节编成 '?'，对方只能收到 ?????）。
+        byte[] infoBytes = info.getBytes(StandardCharsets.UTF_8);
         ax25.write(infoBytes, 0, infoBytes.length);
 
         byte[] fcs = computeFcs(ax25.toByteArray());

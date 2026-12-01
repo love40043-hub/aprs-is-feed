@@ -335,6 +335,13 @@ public final class AprsChatBridge {
                 return;
             }
             List<String> dests = destinations(bundle);
+            if (dests.isEmpty()) {
+                // 单聊时 ATAK 有时只在 conversationId 里给出对方 uid，不带 destinations
+                String cid = bundle.getString("conversationId");
+                if (cid != null && !cid.isEmpty()) {
+                    dests.add(cid);
+                }
+            }
             int routed = 0;
             for (String d : dests) {
                 if (d == null) {
@@ -349,6 +356,20 @@ public final class AprsChatBridge {
             }
             if (routed > 1) {
                 env.log("离线消息：本次分发给 " + routed + " 个台站（逐条发射）");
+            } else if (routed == 0) {
+                // 只在「看起来是台站会话却没命中」时打一行，避免每条普通消息都刷屏
+                String cid = bundle.getString("conversationId");
+                if (cid != null && cid.startsWith(UID_PREFIX)) {
+                    StringBuilder sb = new StringBuilder();
+                    for (String d : dests) {
+                        if (sb.length() > 0) {
+                            sb.append(',');
+                        }
+                        sb.append(d);
+                    }
+                    env.log("离线消息：会话未命中台站 — 会话 " + cid
+                            + " 目标 [" + sb + "] senderUid=" + senderUid);
+                }
             }
         } catch (Throwable t) {
             env.log("离线消息：分流异常 — " + t);
@@ -411,9 +432,9 @@ public final class AprsChatBridge {
             return false;
         }
         String body = text == null ? "" : text.trim();
-        if (body.length() > MAX_TEXT) {
-            body = body.substring(0, MAX_TEXT);
-            env.log("离线消息：正文过长已截断到 " + MAX_TEXT + " 字符（APRS 规范 67 字节）");
+        if (utf8Length(body) > MAX_TEXT) {
+            body = truncateUtf8(body, MAX_TEXT);
+            env.log("离线消息：正文超长已按字节截断（APRS 规范 67 字节，中文约 20 字，英文 60 字符）");
         }
         int seq = nextSeq();
         String info = buildMessageInfo(call, body, seq);
@@ -453,6 +474,46 @@ public final class AprsChatBridge {
                 scheduleRetry(p, attempt + 1);
             }
         }, RETRY_MS * attempt);
+    }
+
+    /** 字符串按 UTF-8 编码后的字节数。 */
+    private static int utf8Length(String s) {
+        return s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+    }
+
+    /** 按 UTF-8 字节上限截断（不截断半个字符，不产生孤立代理对）。 */
+    private static String truncateUtf8(String s, int maxBytes) {
+        if (utf8Length(s) <= maxBytes) {
+            return s;
+        }
+        int i = 0;
+        int bytes = 0;
+        while (i < s.length() && bytes < maxBytes) {
+            char c = s.charAt(i);
+            int need;
+            if (Character.isHighSurrogate(c) && i + 1 < s.length()
+                    && Character.isLowSurrogate(s.charAt(i + 1))) {
+                need = 4;
+                if (bytes + need > maxBytes) {
+                    break;
+                }
+                bytes += need;
+                i += 2;
+                continue;
+            } else if (c < 0x80) {
+                need = 1;
+            } else if (c < 0x800) {
+                need = 2;
+            } else {
+                need = 3;
+            }
+            if (bytes + need > maxBytes) {
+                break;
+            }
+            bytes += need;
+            i++;
+        }
+        return s.substring(0, i);
     }
 
     /** 组装 APRS 消息 info 段：{@code :ADDRESSEE:text{seq}}，地址补空格到 9 位。 */
@@ -524,7 +585,8 @@ public final class AprsChatBridge {
                 return;
             }
             station(fromCall);
-            injectChat(fromCall, body);
+            // 报文按字节透传上来（Latin-1），交给 ATAK 前还原 UTF-8 / GBK 中文
+            injectChat(fromCall, AprsText.decode(body));
         } catch (Throwable t) {
             env.log("离线消息：入站处理异常 — " + t);
         }
@@ -593,10 +655,15 @@ public final class AprsChatBridge {
 
         CotDetail chat = new CotDetail("__chat");
         chat.setAttribute("id", convId);
-        chat.setAttribute("chatroom", call + " (APRS)");
+        // chatroom 必须是「联系人名字」原样：ATAK 的 ChatMessageParser 用
+        // Contacts.getFirstContactWithCallsign(chatroom) → contact.getUID() 反推会话 id，
+        // 名字带了 “(APRS)” 这类后缀就匹配不到，消息会被丢进「所有聊天室」。
+        chat.setAttribute("chatroom", call);
         chat.setAttribute("senderCallsign", call);
+        // 缺 senderUid 时 ATAK 认不出消息是谁发的（同样会落到公共聊天室）
+        chat.setAttribute("senderUid", uid);
         chat.setAttribute("groupOwner", "false");
-        chat.setAttribute("parent", convId);
+        chat.setAttribute("parent", GROUP_UID);
         detail.addChild(chat);
 
         CotDetail grp = new CotDetail("chatgrp");
