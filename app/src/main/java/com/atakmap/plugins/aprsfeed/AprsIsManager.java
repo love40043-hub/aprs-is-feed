@@ -107,6 +107,12 @@ public final class AprsIsManager {
             if (display != null) {
                 display.onPosition(pos, true);   // 电台(RF)来源 → 可画路径连线
             }
+            // 离线文本消息（1.3.2）：RF 听到的台站直接建进「APRS 台站」分组，
+            // 这样联系人列表里能主动点进去发第一条消息（不依赖先收到对方消息）。
+            AprsChatBridge b = chatBridge;
+            if (b != null) {
+                b.onRadioStation(pos.sourceCall);
+            }
             // RF 信标同步 TAKserver：把电台收到的信标注入 ATAK SA 网络（随已连接的
             // TakServer 自动上行）。仅 RF 来源注入，IS 台站不注入（防刷屏）。
             if (cotUplink && pos.latitude != 0 && pos.longitude != 0) {
@@ -311,7 +317,8 @@ public final class AprsIsManager {
         String mode = AprsStationId.isStandardCall(self) ? "标准 APRS 呼号"
                 : (self.isEmpty() ? "未配置" : "自定义台站标识（不上传 APRS-IS）");
         return "发信标识: " + (self.isEmpty() ? "（空）" : self) + " · " + mode
-                + (AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭");
+                + (AprsIsPrefs.getChatEnabled(context) ? " · 离线消息已启用" : " · 离线消息已关闭")
+                + (chatBridge != null ? " · 台站 " + chatBridge.stationCount() + " 个" : "");
     }
 
     /** True when the manager is running (user pressed Start). */

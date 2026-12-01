@@ -335,6 +335,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                     }
                 }), matchWrap());
 
+        root.addView(alertBox("RF 收到的台站自动加入「APRS 台站」分组（默认开）",
+                AprsIsPrefs.getStationsToContacts(pluginContext),
+                (b, c) -> AprsIsPrefs.setStationsToContacts(pluginContext, c)), matchWrap());
+
         root.addView(alertBox("仅无网时走 APRS（默认关：开着更容易测，关着按网络状态自动让路）",
                 AprsIsPrefs.getChatOfflineOnly(pluginContext),
                 (b, c) -> AprsIsPrefs.setChatOfflineOnly(pluginContext, c)), matchWrap());

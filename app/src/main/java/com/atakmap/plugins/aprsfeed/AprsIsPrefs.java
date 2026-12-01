@@ -63,6 +63,8 @@ public final class AprsIsPrefs {
     public static final String PREF_CHAT_OFFLINE_ONLY = "aprsfeed_chat_offline_only";
     /** 实验：AX.25 承载 CoT（测试状态，默认关）。 */
     public static final String PREF_AX25_COT_TEST = "aprsfeed_ax25_cot_test";
+    /** RF 收到的台站自动加入「APRS 台站」分组（默认开）。 */
+    public static final String PREF_STATIONS_TO_CONTACTS = "aprsfeed_stations_to_contacts";
     // 紧急告警（1.3.0）
     public static final String PREF_ALERT_MICE = "aprsfeed_alert_mice";
     public static final String PREF_ALERT_SOS = "aprsfeed_alert_sos";
@@ -553,6 +555,15 @@ public final class AprsIsPrefs {
 
     public static void setAx25CotTest(Context context, boolean on) {
         set(context, PREF_AX25_COT_TEST, String.valueOf(on));
+    }
+
+    /** RF 收到的台站是否自动建联系人（放「APRS 台站」分组）。默认开。 */
+    public static boolean getStationsToContacts(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_STATIONS_TO_CONTACTS, "true"));
+    }
+
+    public static void setStationsToContacts(Context context, boolean on) {
+        set(context, PREF_STATIONS_TO_CONTACTS, String.valueOf(on));
     }
 
     /** 显示 APRS 站点轨迹开关。默认关：打开后才开始落点画线。 */

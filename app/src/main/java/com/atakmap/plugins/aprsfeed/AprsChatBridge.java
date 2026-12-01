@@ -93,6 +93,11 @@ public final class AprsChatBridge {
     /** 待确认消息：key = 呼号|序号。 */
     private final Map<String, Pending> pending = new LinkedHashMap<>();
 
+    /** 已经建过联系人的台站（避免重复 addContact）。 */
+    private final java.util.Set<String> knownStations = new java.util.HashSet<>();
+    /** 联系人数量上限：RF 上真台站一般不多，超了只上地图不再建联系人。 */
+    private static final int MAX_STATIONS = 200;
+
     private static final class Pending {
         final String call;
         final String text;
@@ -186,6 +191,9 @@ public final class AprsChatBridge {
                 return null;
             }
             String uid = UID_PREFIX + call;
+            synchronized (knownStations) {
+                knownStations.add(call);
+            }
             Contact existing = contacts.getContactByUuid(uid);
             if (existing instanceof IndividualContact) {
                 return (IndividualContact) existing;
@@ -207,6 +215,54 @@ public final class AprsChatBridge {
         } catch (Throwable t) {
             Log.w(TAG, "station failed: " + t.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * RF 收到该台站的一次位置/信标：把台站直接建进「APRS 台站」分组。
+     *
+     * <p>1.3.2 的第一版只在“收到短消息”时才建联系人，导致地图上已有呼号、
+     * 联系人列表里却是空的——用户没法主动发起第一条消息。这里改成 RF 一听到
+     * 该台站就建，判重靠 uid 与内存集合，不重复写。</p>
+     */
+    public void onRadioStation(String call) {
+        try {
+            if (!AprsIsPrefs.getStationsToContacts(context)) {
+                return;
+            }
+            final String c = AprsStationId.normalize(call);
+            if (!AprsStationId.isValid(c)) {
+                return;
+            }
+            if (c.equals(AprsStationId.normalize(env.selfStationId()))) {
+                return; // 自己的电台不建联系人
+            }
+            synchronized (knownStations) {
+                if (knownStations.contains(c)) {
+                    return;
+                }
+                if (knownStations.size() >= MAX_STATIONS) {
+                    return;
+                }
+            }
+            ui.post(() -> {
+                synchronized (knownStations) {
+                    if (knownStations.contains(c) || knownStations.size() >= MAX_STATIONS) {
+                        return;
+                    }
+                    station(c);
+                    knownStations.add(c);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "onRadioStation failed: " + t.getMessage());
+        }
+    }
+
+    /** 当前已建联系人数量（面板显示用）。 */
+    public int stationCount() {
+        synchronized (knownStations) {
+            return knownStations.size();
         }
     }
 
@@ -345,6 +401,14 @@ public final class AprsChatBridge {
      * @param text 正文
      */
     public void onAprsMessage(String from, String to, String text) {
+        // 建联系人、注入 CoT 都碰 ATAK 的 UI 侧对象，统一丢主线程处理
+        final String f = from;
+        final String t = to;
+        final String x = text;
+        ui.post(() -> handleAprsMessage(f, t, x));
+    }
+
+    private void handleAprsMessage(String from, String to, String text) {
         try {
             String fromCall = AprsStationId.normalize(from);
             String self = AprsStationId.normalize(env.selfStationId());
