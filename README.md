@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.6.5**（修网络短信被静默跳过：`getLoginCall` 回落 `N0CALL` 导致判定为不可用且无日志；详见 [`RELEASE-1.6.5.md`](RELEASE-1.6.5.md)）
+- 当前版本：**1.6.6**（网络短信诊断版：进网络分支先打「网络 ↑ 发送中」，写入包 try/catch，区分「判定未过 / 写入失败 / 抛异常」；详见 RELEASE-1.6.6.md）
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）

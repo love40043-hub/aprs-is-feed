@@ -1171,7 +1171,14 @@ public final class AprsChatBridge {
         }
         // 网络这一路（APRS-IS，源地址用 IS 登录呼号）
         if (isUsable) {            String line = isCall + ">APRS,TCPIP*:" + info;
-            if (sender != null && sender.sendIsLine(line)) {
+            env.log("网络 ↑ 发送中（源 " + isCall + "）");
+            boolean okIs = false;
+            try {
+                okIs = sender != null && sender.sendIsLine(line);
+            } catch (Throwable t) {
+                env.log("离线消息：网络短信写入异常 — " + t);
+            }
+            if (okIs) {
                 isSent = true;
                 env.log("网络 ↑ " + line);
             } else {
