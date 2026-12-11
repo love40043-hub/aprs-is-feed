@@ -20,6 +20,7 @@ import com.atakmap.coremap.maps.coords.GeoPoint;
 import com.atakmap.plugins.aprsfeed.ax25.AprsSymbolMapper;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -113,6 +114,14 @@ public final class AprsIsMapDisplay {
     private static final int TRACK_FLUSH_POINTS = 10;
     /** 恢复历史轨迹时，单文件超过这个大小直接丢弃（防异常残骸）。 */
     private static final long TRACK_FILE_MAX_BYTES = 4L * 1024 * 1024;
+    /**
+     * 单站点轨迹点的滑动窗口软上限。默认 61 分钟老化窗口下几乎不可能触发
+     * （即便 1 点/秒也要 5.5 小时），只在极端高频长跑时兜底，防止内存和磁盘
+     * 无界增长。触顶后丢弃最老的 TRACK_TRIM_BATCH 个点，仍保持轨迹连续。
+     */
+    private static final int TRACK_MAX_POINTS = 20000;
+    /** 触顶时一次丢弃的最老点数，避免每来一个新点就全表搬移。 */
+    private static final int TRACK_TRIM_BATCH = 2000;
     /**
      * 两条轨迹之间至少要让开这么多色相（度）。12° 太松：76°的黄绿和 120°的纯绿
      * 在 ATAK 灰底地图上看起来就是同一种绿，所以提到 45°。
@@ -229,6 +238,8 @@ public final class AprsIsMapDisplay {
         /** 待 append 到磁盘的缓冲（攒批写，减少 fsync）。 */
         final StringBuilder writeBuf = new StringBuilder();
         int pendingPoints;
+        /** 轨迹点被滑动窗口裁掉过：下一次落盘要全量重写文件，而不是追加。 */
+        boolean rewriteNeeded;
         volatile long lastSeenMs;
         volatile double lastLat;
         volatile double lastLon;
@@ -846,6 +857,23 @@ public final class AprsIsMapDisplay {
                 ts.lastLat = last.getLatitude();
                 ts.lastLon = last.getLongitude();
                 ts.hasPoint = true;
+                // 历史文件超限（老版本无滑动窗口时攒下的残骸）：恢复后立即收敛，
+                // 并标记全量重写，让磁盘也同步裁到窗口内。
+                if (ts.pts.size() > TRACK_MAX_POINTS) {
+                    ts.pts.subList(0, ts.pts.size() - TRACK_MAX_POINTS).clear();
+                    // 恢复路径没有 flush 缓冲，直接提交一次全量重写让磁盘同步收敛。
+                    final String trimmedKey = ts.key;
+                    final StringBuilder sb = new StringBuilder(ts.pts.size() * 32);
+                    long t = now;
+                    for (GeoPoint p : ts.pts) {
+                        sb.append(t).append(',').append(p.getLatitude())
+                                .append(',').append(p.getLongitude()).append('\n');
+                    }
+                    final String snapshot = sb.toString();
+                    trackIo.execute(() -> rewriteTrackFile(trimmedKey, snapshot));
+                    Log.d(TAG, "轨迹 " + displayCall + " 恢复后超限，裁剪至 "
+                            + ts.pts.size() + " 点");
+                }
             }
             tracks.put(key, ts);
             Log.d(TAG, "轨迹站点 " + displayCall + " 配色 #"
@@ -862,6 +890,16 @@ public final class AprsIsMapDisplay {
         ts.lastLat = gp.getLatitude();
         ts.lastLon = gp.getLongitude();
         ts.hasPoint = true;
+        // 滑动窗口兜底：极端高频长跑时点数触顶，丢掉最老的一批，避免内存无界增长。
+        // 磁盘文件同步标记为需要全量重写（否则下次重启会把裁掉的点读回来）。
+        if (ts.pts.size() > TRACK_MAX_POINTS) {
+            int trim = Math.max(1, ts.pts.size() - TRACK_MAX_POINTS + TRACK_TRIM_BATCH);
+            // 用 subList.clear 批量删，避免逐点 remove(0) 的整表搬移
+            ts.pts.subList(0, trim).clear();
+            ts.rewriteNeeded = true;
+            Log.d(TAG, "轨迹 " + displayCall + " 点数触顶，丢弃最老 " + trim
+                    + " 点，保留 " + ts.pts.size());
+        }
         // 落盘缓冲：一行一点，攒够一批再写
         ts.writeBuf.append(now).append(',').append(gp.getLatitude())
                 .append(',').append(gp.getLongitude()).append('\n');
@@ -1077,13 +1115,33 @@ public final class AprsIsMapDisplay {
         if (!force && ts.pendingPoints < TRACK_FLUSH_POINTS) {
             return;
         }
+        final String key = ts.key;
+        // 轨迹点被裁剪过：丢弃 append 缓冲，改为按内存当前点全量重写文件，
+        // 保证磁盘与内存同步（否则重启会把已裁掉的老点读回来）。
+        if (ts.rewriteNeeded) {
+            StringBuilder sb = new StringBuilder(ts.pts.size() * 32);
+            long now = System.currentTimeMillis();
+            for (GeoPoint p : ts.pts) {
+                sb.append(now).append(',').append(p.getLatitude())
+                        .append(',').append(p.getLongitude()).append('\n');
+            }
+            final String snapshot = sb.toString();
+            ts.writeBuf.setLength(0);
+            ts.pendingPoints = 0;
+            ts.rewriteNeeded = false;
+            try {
+                trackIo.execute(() -> rewriteTrackFile(key, snapshot));
+            } catch (Exception e) {
+                Log.w(TAG, "track rewrite submit failed: " + e.getMessage());
+            }
+            return;
+        }
         String data = ts.writeBuf.toString();
         ts.writeBuf.setLength(0);
         ts.pendingPoints = 0;
         if (data.isEmpty()) {
             return;
         }
-        final String key = ts.key;
         try {
             trackIo.execute(() -> appendToTrackFile(key, data));
         } catch (Exception e) {
@@ -1125,6 +1183,31 @@ public final class AprsIsMapDisplay {
             w.flush();
         } catch (Exception e) {
             Log.w(TAG, "track disk append failed: " + e.getMessage());
+        }
+    }
+
+    /** 全量重写轨迹文件（滑动窗口裁剪后用）：先写临时文件再原子替换，避免写坏。 */
+    private void rewriteTrackFile(String key, String data) {
+        File f = trackFile(key);
+        if (f == null) {
+            return;
+        }
+        File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+        try {
+            try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(
+                    new FileOutputStream(tmp, false), StandardCharsets.UTF_8))) {
+                w.write(data);
+                w.flush();
+            }
+            if (f.exists() && !f.delete()) {
+                Log.w(TAG, "track rewrite: old file delete failed: " + f.getName());
+            }
+            if (!tmp.renameTo(f)) {
+                Log.w(TAG, "track rewrite: rename failed: " + tmp.getName());
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "track disk rewrite failed: " + e.getMessage());
+            tmp.delete();
         }
     }
 

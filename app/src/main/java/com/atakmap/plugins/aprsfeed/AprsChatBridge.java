@@ -1215,6 +1215,13 @@ public final class AprsChatBridge {
 
     private void scheduleRetry(Pending p, int attempt) {
         if (attempt >= MAX_RETRY) {
+            // 重传耗尽仍未收到 ack：必须把条目移出 pending，否则它会永久滞留，
+            // 每条发不出去的消息都泄漏一个 Pending（含正文）与一条定时任务链。
+            Pending dead = pending.remove(key(p.call, p.seq));
+            if (dead != null) {
+                env.log("离线 ✖ 重传耗尽放弃 " + MAX_RETRY + " 次，序号 " + p.seq
+                        + " → " + p.call);
+            }
             return;
         }
         ui.postDelayed(() -> {
@@ -1224,11 +1231,9 @@ public final class AprsChatBridge {
             String self = AprsStationId.normalize(env.selfStationId());
             String isCall = AprsStationId.normalize(env.isLoginCall());
             String info = buildMessageInfo(p.call, p.text, p.seq);
-            boolean any = false;
             if (p.rf && AprsStationId.isValid(self)) {
                 byte[] kiss = KissEncoder.encode(self + ">APRS:" + info);
                 if (kiss != null && sender != null && sender.sendKiss(kiss)) {
-                    any = true;
                     env.log("离线 ↓ 重传 " + (attempt + 1) + "/" + MAX_RETRY + " 序号 " + p.seq);
                 }
             }
@@ -1248,12 +1253,12 @@ public final class AprsChatBridge {
                         env.log("网络 ↑ 重传 " + n + "/" + MAX_RETRY + " 序号 " + fp.seq);
                     }
                 });
-                any = true;
             }
-            if (any) {
-                p.attempts = attempt + 1;
-                scheduleRetry(p, attempt + 1);
-            }
+            // 不论这一轮是否真正发出去都要推进重试计数：否则蓝牙恰好断开、
+            // 服务器恰好不可用时 any=false，重传链就此中断，pending 条目再没人清理。
+            // 推进后最多走到 MAX_RETRY，由上面的耗尽分支统一移除并记日志。
+            p.attempts = attempt + 1;
+            scheduleRetry(p, attempt + 1);
         }, RETRY_MS * attempt);
     }
 

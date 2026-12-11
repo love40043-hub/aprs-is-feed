@@ -1,0 +1,29 @@
+TPP 源码包 1.4.2 校验记录（2026-12-11）
+zip: APRS-IS-Feed-1.4.2-Feed-5.6.0-source-clean.zip  724437 B
+SHA-256: 2f4828f88a2f2abe974b7f6424919271604b79cfd7d7aa51494a69b2af6c7cf9
+顶层目录: APRS-IS-Feed/   打包文件数: 140
+
+生成方式: git ls-files 已入库文件集合 + 当前工作区内容（含 1.4.2 未提交改动），
+          按 TPP 规范剔除 app/libs/、release/、build/、.git/、.takdev/、
+          local.properties、keystore.properties、*.jks、根目录历史 zip 后打包。
+
+版本断言: build.gradle PLUGIN_VERSION = 1.4.2（versionCode 由脚本算得 11402）
+          AprsIsDropDownReceiver 页脚版本号改为动态读 BuildConfig.PLUGIN_VERSION，无硬编码残留。
+
+结构检查（全部通过）:
+  gradlew / gradle-wrapper.jar / atak-gradle-takdev.jar 存在
+  build.gradle / settings.gradle / plugin.xml 存在
+  assets/APRS-Symbols-APRSdroid.zip（APRS 图标集，历史曾漏掉的资产）在包内
+  tools/sign-release.ps1 在包内
+  排除项 app/libs/ release/ local.properties .git/ .takdev/ /build/ 均为空
+
+包含的本版改动（相对 1.4.1）:
+  - 主面板与设置页重做为哑光战术风 UI（四个 Tab：LINK/VIEW/MSG/GW）
+  - 工具栏图标改为透明底白色剪影，修复 ATAK tint 下变纯白块的问题（5 个 drawable-* 密度）
+  - AprsChatBridge 重试耗尽清理 pending，避免重传表泄漏
+  - AprsIsMapDisplay 轨迹点滑动窗口（上限 20000，超限原子重写）
+  - README 当前版本字段同步 1.4.2
+
+未做项（如实说明）: 本包未执行「解压到全新目录 + 只补 main.jar/测试 keystore 的
+  独立重建编译」，该校验此前在 1.4.1 上做过（见 release/1.4.1/TPP-校验记录.txt）；
+  1.4.2 的改动均为 Java/资源层，不引入新依赖，TPP 云端编译以实际结果为准。

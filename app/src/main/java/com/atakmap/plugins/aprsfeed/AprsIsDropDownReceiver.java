@@ -5,6 +5,9 @@ import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -54,6 +57,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private static final int STATUS_COLOR = 0xFF80DEEA;
     private static final int TEXT_COLOR = 0xFFCCCCCC;
     private static final int MAX_LOG_LINES = 150;
+
+    // ---- 设置面板：哑光战术配色（深炭底 + 低饱和灰绿，低对比长时间不刺眼）----
+    private static final int TC_BG = 0xFF14181B;        // 主背景 深炭
+    private static final int TC_PANEL = 0xFF1B2428;     // 面板/分组头
+    private static final int TC_FIELD = 0xFF171E21;     // 输入框/开关行底
+    private static final int TC_BORDER = 0xFF334347;    // 边框
+    private static final int TC_ACCENT = 0xFF6E9E8C;    // 强调 灰绿（哑光）
+    private static final int TC_SOFT = 0xFF7FB09C;      // 柔青 状态值
+    private static final int TC_TEXT = 0xFFA9B4B2;      // 正文
+    private static final int TC_DIM = 0xFF7E8B89;       // 次要标签
+    private static final int TC_HINT = 0xFF5C6A68;      // 说明文字（更暗）
+    private static final int TC_OFF = 0xFF45534F;       // OFF 状态值
+    private static final int TC_LIGHT = 0xFF7E9E6B;     // 状态灯 军绿
+    private static final int TC_AMBER = 0xFFA68A4C;     // 状态灯 暗铜
 
     private final Context pluginContext;
     private final AprsIsManager manager;
@@ -161,6 +178,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     // ---------------------------------------------------------------------
 
     private View settingsView;
+    /** 设置面板的四分类：0 连接 / 1 显示 / 2 消息 / 3 网关。 */
+    private LinearLayout[] settingPages;
+    private TextView[] settingTabs;
+    private int activeSettingTab = 0;
     /** 独立的「发消息」页（目标呼号 + 内容），不再挤在设置里。 */
     private View sendView;
     private EditText sendCallField;
@@ -302,45 +323,124 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         sendView = scroll;
     }
 
-    /** Builds the 设置 sub-panel with all network/APRS-IS fields. */
+    /** Builds the 设置 sub-panel: four tactical tabs, matte dark palette. */
     private void ensureSettingsPanel() {
         if (settingsView != null) {
             return;
         }
         ScrollView scroll = new ScrollView(pluginContext);
+        scroll.setBackgroundColor(TC_BG);
         LinearLayout root = new LinearLayout(pluginContext);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+        root.setBackgroundColor(TC_BG);
+        root.setPadding(dp(12), dp(10), dp(12), dp(12));
 
+        // ---- 头部：菱形标 + 设置/SETTINGS + 右上角 保存 SAVE ----
+        LinearLayout header = new LinearLayout(pluginContext);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setBackgroundColor(TC_PANEL);
+        header.setPadding(dp(12), dp(11), dp(12), dp(11));
+        View diamond = new View(pluginContext);
+        diamond.setBackgroundColor(TC_ACCENT);
+        diamond.setRotation(45f);
+        header.addView(diamond, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        LinearLayout titleBox = new LinearLayout(pluginContext);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setPadding(dp(12), 0, 0, 0);
         TextView title = new TextView(pluginContext);
         title.setText("设置");
-        title.setTextColor(0xFF00BCD4);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        root.addView(title, matchWrap());
+        title.setTextColor(0xFFC2CBC8);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        titleBox.addView(title, matchWrap());
+        TextView titleEn = new TextView(pluginContext);
+        titleEn.setText("SETTINGS");
+        titleEn.setTextColor(TC_HINT);
+        titleEn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        titleEn.setTypeface(Typeface.MONOSPACE);
+        titleBox.addView(titleEn, matchWrap());
+        header.addView(titleBox, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView saveBtn = new TextView(pluginContext);
+        saveBtn.setText("保存 SAVE");
+        saveBtn.setTextColor(TC_SOFT);
+        saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        saveBtn.setBackground(tacticalRect(TC_FIELD, TC_ACCENT));
+        saveBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        saveBtn.setOnClickListener(v -> backToMain());
+        header.addView(saveBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(header, matchWrap());
 
-        Button okButton = new Button(pluginContext);
-        okButton.setText("确定");
-        okButton.setTextColor(Color.WHITE);
-        okButton.setBackgroundColor(0xFF00695C);
-        okButton.setOnClickListener(v -> backToMain());
-        root.addView(okButton, matchWrap());
+        View accentLine = new View(pluginContext);
+        accentLine.setBackgroundColor(TC_ACCENT);
+        root.addView(accentLine, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(2)));
 
-        // Server
-        root.addView(buildLabel("服务器（域名或 IP）"), matchWrap());
+        // ---- 元信息条：TACP-APRS // CFG-01 + 状态灯 ----
+        LinearLayout meta = new LinearLayout(pluginContext);
+        meta.setOrientation(LinearLayout.HORIZONTAL);
+        meta.setBackgroundColor(TC_FIELD);
+        meta.setPadding(dp(12), dp(6), dp(12), dp(6));
+        TextView metaCode = new TextView(pluginContext);
+        metaCode.setText("TACP-APRS // CFG-01");
+        metaCode.setTextColor(TC_HINT);
+        metaCode.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        metaCode.setTypeface(Typeface.MONOSPACE);
+        meta.addView(metaCode, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        int[] lights = {TC_LIGHT, TC_AMBER, TC_BORDER};
+        for (int c : lights) {
+            View dot = new View(pluginContext);
+            GradientDrawable dg = new GradientDrawable();
+            dg.setShape(GradientDrawable.OVAL);
+            dg.setColor(c);
+            dot.setBackground(dg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(6), dp(6));
+            lp.leftMargin = dp(5);
+            meta.addView(dot, lp);
+        }
+        root.addView(meta, matchWrap());
+
+        // ---- 四个分类 Tab ----
+        LinearLayout tabBar = new LinearLayout(pluginContext);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setBackgroundColor(TC_BG);
+        tabBar.setPadding(0, dp(9), 0, dp(7));
+        final String[] tabCn = {"连接", "显示", "消息", "网关"};
+        final String[] tabEn = {"LINK", "VIEW", "MSG", "GW"};
+        settingTabs = new TextView[4];
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            TextView t = tacticalTab(tabCn[i], tabEn[i]);
+            t.setOnClickListener(v -> selectSettingTab(idx));
+            settingTabs[i] = t;
+            tabBar.addView(t, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        root.addView(tabBar, matchWrap());
+
+        settingPages = new LinearLayout[4];
+
+        // ============ 页 0：连接 LINK ============
+        LinearLayout p0 = new LinearLayout(pluginContext);
+        p0.setOrientation(LinearLayout.VERTICAL);
+        p0.setPadding(0, dp(4), 0, dp(4));
+
+        p0.addView(tacticalGroup("01 // 服务器与账号", "SERVER"), matchWrap());
         serverField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_URI);
         autoSave(serverField, AprsIsPrefs::setServer);
-        root.addView(serverField, matchWrap());
+        styleTacticalEdit(serverField);
+        p0.addView(tacticalEditRow("服务器", "SERVER", serverField), matchWrap());
 
-        // Port
-        root.addView(buildLabel("端口"), matchWrap());
         portField = buildEditText("", InputType.TYPE_CLASS_NUMBER);
         autoSave(portField, AprsIsPrefs::setPort);
-        root.addView(portField, matchWrap());
+        styleTacticalEdit(portField);
+        p0.addView(tacticalEditRow("端口", "PORT", portField), matchWrap());
 
-        // Login callsign — also used as the APRS digipeater callsign.
-        root.addView(buildLabel("呼号（APRS-IS 登录 · APRS 中继呼号）"), matchWrap());
+        p0.addView(tacticalGroup("02 // 身份", "IDENTITY"), matchWrap());
         loginField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         autoSave(loginField, (ctx, s) -> {
@@ -349,102 +449,86 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 manager.refreshDigiCall();
             }
         });
-        root.addView(loginField, matchWrap());
+        styleTacticalEdit(loginField);
+        p0.addView(tacticalEditRow("呼号 / 登录 · 中继呼号", "CALLSIGN", loginField), matchWrap());
 
-        // Passcode
-        root.addView(buildLabel("验证码（留空 = 只读 pass -1）"), matchWrap());
         passcodeField = buildEditText("", InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         autoSave(passcodeField, AprsIsPrefs::setPasscode);
-        root.addView(passcodeField, matchWrap());
+        styleTacticalEdit(passcodeField);
+        p0.addView(tacticalEditRow("验证码（留空 = 只读）", "PASSCODE", passcodeField), matchWrap());
 
-        // Filter calls
-        root.addView(buildLabel("显示呼号（逗号分隔）"), matchWrap());
-        filterField = buildEditText("", InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        autoSave(filterField, AprsIsPrefs::setFilterCalls);
-        root.addView(filterField, matchWrap());
-
-        TextView filterHint = new TextView(pluginContext);
-        filterHint.setText("BG6ABC = 基呼 + 全部后缀 · BG6ABC-9 = 仅该后缀 · 留空 = 全部电台");
-        filterHint.setTextColor(0xFF78909C);
-        filterHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        filterHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(filterHint, matchWrap());
-
-        // Master receive switch: connect but consume no server data when OFF.
-        // Placed directly ABOVE the 屏蔽 FMO option (user request).
+        p0.addView(tacticalGroup("03 // 数据控制", "DATA"), matchWrap());
         receiveBox = new CheckBox(pluginContext);
-        receiveBox.setText("读取服务器数据（连接服务器后接收网络数据）");
-        receiveBox.setTextColor(0xFFCCCCCC);
-        receiveBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        receiveBox.setPadding(0, dp(2), 0, dp(2));
         receiveBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setReceiveEnabled(checked);
             }
         });
-        root.addView(receiveBox, matchWrap());
+        p0.addView(tacticalSwitchRow("读取服务器数据", "RX", receiveBox), matchWrap());
+        rangeField = buildEditText(AprsIsPrefs.DEFAULT_RANGE_KM,
+                InputType.TYPE_CLASS_NUMBER);
+        autoSave(rangeField, AprsIsPrefs::setRangeKm);
+        styleTacticalEdit(rangeField);
+        p0.addView(tacticalEditRow("范围（km，地图中心为圆心）", "RANGE", rangeField), matchWrap());
+        p0.addView(tacticalHint("留空 / 0 = 不限 · 2000 ≈ 全国 · 服务器按地图中心半径推送"), matchWrap());
 
-        // Quick filter: hide stations whose path contains APFM (APFM02 etc.)
+        settingPages[0] = p0;
+        root.addView(p0, matchWrap());
+
+        // ============ 页 1：显示 VIEW ============
+        LinearLayout p1 = new LinearLayout(pluginContext);
+        p1.setOrientation(LinearLayout.VERTICAL);
+        p1.setPadding(0, dp(4), 0, dp(4));
+
+        p1.addView(tacticalGroup("01 // 过滤与呈现", "FILTER"), matchWrap());
+        filterField = buildEditText("", InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        autoSave(filterField, AprsIsPrefs::setFilterCalls);
+        styleTacticalEdit(filterField);
+        p1.addView(tacticalEditRow("显示呼号（逗号分隔）", "CALLSIGN", filterField), matchWrap());
+        p1.addView(tacticalHint("BG6ABC = 基呼 + 全部后缀 · BG6ABC-9 = 仅该后缀 · 留空 = 全部"), matchWrap());
+
         hideApfmBox = new CheckBox(pluginContext);
-        hideApfmBox.setText("屏蔽 FMO");
-        hideApfmBox.setTextColor(0xFFCCCCCC);
-        hideApfmBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        hideApfmBox.setPadding(0, dp(2), 0, dp(10));
         hideApfmBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setHideApfm(checked);
             }
         });
-        root.addView(hideApfmBox, matchWrap());
+        p1.addView(tacticalSwitchRow("屏蔽 FMO", "FMO", hideApfmBox), matchWrap());
 
-        // RF 连线：直连（0 跳，连到本机）+ 中继路径（连到实际转发过的中继站）。
-        // 网络(APRS-IS)数据一律不画——它的 path 只是 TCPIP/qAC 服务器标记。
         pathLinkBox = new CheckBox(pluginContext);
-        pathLinkBox.setText("显示 RF 连线（直连与中继路径）");
-        pathLinkBox.setTextColor(0xFFCCCCCC);
-        pathLinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        pathLinkBox.setPadding(0, dp(2), 0, dp(10));
         pathLinkBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setPathLinkEnabled(checked);
             }
         });
-        root.addView(pathLinkBox, matchWrap());
+        p1.addView(tacticalSwitchRow("显示 RF 连线（直连与中继路径）", "PATH", pathLinkBox), matchWrap());
 
-        // APRS 站点轨迹：把每个站点收到的历次坐标连成线（RF 与网络两个来源都算）。
-        // 默认关——只有打开后才开始画，打开之前收到的坐标不补画。
         showTrackBox = new CheckBox(pluginContext);
-        showTrackBox.setText("显示台站轨迹（每个站点一条线，各自随机配色）");
-        showTrackBox.setTextColor(0xFFCCCCCC);
-        showTrackBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        showTrackBox.setPadding(0, dp(2), 0, dp(2));
         showTrackBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setShowTrack(checked);
             }
         });
-        root.addView(showTrackBox, matchWrap());
+        p1.addView(tacticalSwitchRow("显示台站轨迹（每站一条线）", "TRACK", showTrackBox), matchWrap());
+        p1.addView(tacticalHint("站点从地图消失时，轨迹线和数据一并清除。"), matchWrap());
 
-        TextView showTrackHint = new TextView(pluginContext);
-        showTrackHint.setText("站点从地图消失时，轨迹线和数据一并清除。");
-        showTrackHint.setTextColor(0xFF78909C);
-        showTrackHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        showTrackHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(showTrackHint, matchWrap());
+        settingPages[1] = p1;
+        root.addView(p1, matchWrap());
 
-        // 离线消息（APRS 短消息，1.3.2）：APRS 台站分组 ↔ ATAK 内置聊天
-        root.addView(buildLabel("离线消息（APRS 短消息）"), matchWrap());
+        // ============ 页 2：消息 MSG ============
+        LinearLayout p2 = new LinearLayout(pluginContext);
+        p2.setOrientation(LinearLayout.VERTICAL);
+        p2.setPadding(0, dp(4), 0, dp(4));
 
+        p2.addView(tacticalGroup("01 // 离线消息", "MESSAGE"), matchWrap());
         TextView chatStatusLine = new TextView(pluginContext);
-        chatStatusLine.setTextColor(0xFF80CBC4);
-        chatStatusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        chatStatusLine.setPadding(0, dp(2), 0, dp(6));
+        chatStatusLine.setTextColor(TC_SOFT);
+        chatStatusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        chatStatusLine.setPadding(0, dp(3), 0, dp(4));
         if (manager != null) {
             chatStatusLine.setText(manager.chatStatusLine());
-            // 状态行自己刷新：面板打开着的时候，电台连上/呼号读回来/台站数变化都能立刻看到，
-            // 不用关掉面板再重开（1.3.5 的时代这里一直是打开瞬间的快照）。
             final Runnable refresh = new Runnable() {
                 @Override
                 public void run() {
@@ -457,71 +541,70 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             };
             chatStatusLine.postDelayed(refresh, 2000L);
         }
-        root.addView(chatStatusLine, matchWrap());
+        p2.addView(chatStatusLine, matchWrap());
 
-        root.addView(alertBox("启用离线消息：APRS 台站分组里的联系人走电台",
-                AprsIsPrefs.getChatEnabled(pluginContext),
-                (b, c) -> {
+        CheckBox chatOn = tacticalCheck("启用离线消息（APRS 台站分组）", "CHAT",
+                AprsIsPrefs.getChatEnabled(pluginContext), (b, c) -> {
                     AprsIsPrefs.setChatEnabled(pluginContext, c);
                     if (manager != null && c) {
                         manager.installChatBridge();
                     }
-                }), matchWrap());
-
-        root.addView(alertBox("RF 收到的台站自动加入「APRS 台站」分组（默认开）",
+                });
+        addTacticalCheck(p2, chatOn);
+        CheckBox stationsToContacts = tacticalCheck("台站自动加入「APRS 台站」分组", "CONTACT",
                 AprsIsPrefs.getStationsToContacts(pluginContext),
-                (b, c) -> AprsIsPrefs.setStationsToContacts(pluginContext, c)), matchWrap());
-
-        root.addView(alertBox("网络短信（APRS-IS）：连上服务器时同一条消息也走网络，源地址用登录呼号（默认开）",
+                (b, c) -> AprsIsPrefs.setStationsToContacts(pluginContext, c));
+        addTacticalCheck(p2, stationsToContacts);
+        CheckBox chatViaIs = tacticalCheck("网络短信（连服务器时也走 IS）", "VIA-IS",
                 AprsIsPrefs.getChatViaIs(pluginContext),
-                (b, c) -> AprsIsPrefs.setChatViaIs(pluginContext, c)), matchWrap());
-
-        root.addView(alertBox("仅无网时走 APRS（默认关：开着更容易测，关着按网络状态自动让路）",
+                (b, c) -> AprsIsPrefs.setChatViaIs(pluginContext, c));
+        addTacticalCheck(p2, chatViaIs);
+        CheckBox chatOfflineOnly = tacticalCheck("仅无网时走 APRS", "OFFLINE",
                 AprsIsPrefs.getChatOfflineOnly(pluginContext),
-                (b, c) -> AprsIsPrefs.setChatOfflineOnly(pluginContext, c)), matchWrap());
+                (b, c) -> AprsIsPrefs.setChatOfflineOnly(pluginContext, c));
+        addTacticalCheck(p2, chatOfflineOnly);
+        p2.addView(tacticalHint("联系人与地图标记同源（APRSIS-呼号），点开会话即可发消息。"), matchWrap());
 
-        TextView chatHint = new TextView(pluginContext);
-        chatHint.setText("联系人 uid 与地图标记同源（APRSIS-呼号），点开会话即可发消息；"
-                + "会话点不开时，到「APRS 台站」分组里重新点该台站。");
-        chatHint.setTextColor(0xFF78909C);
-        chatHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        chatHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(chatHint, matchWrap());
+        p2.addView(tacticalGroup("02 // 紧急告警", "ALERT"), matchWrap());
+        CheckBox alertMicE = tacticalCheck("收到 Mic-E 紧急(M7) / 优先(M6) 报警", "MIC-E",
+                AprsIsPrefs.getAlertMicE(pluginContext),
+                (b, c) -> AprsIsPrefs.setAlertMicE(pluginContext, c));
+        addTacticalCheck(p2, alertMicE);
+        CheckBox alertSos = tacticalCheck("收到 SOS / MAYDAY / EMERGENCY 报警", "SOS",
+                AprsIsPrefs.getAlertSos(pluginContext),
+                (b, c) -> AprsIsPrefs.setAlertSos(pluginContext, c));
+        addTacticalCheck(p2, alertSos);
+        CheckBox alertSound = tacticalCheck("报警发声（响 5 次，勿扰时静音）", "SOUND",
+                AprsIsPrefs.getAlertSound(pluginContext),
+                (b, c) -> AprsIsPrefs.setAlertSound(pluginContext, c));
+        addTacticalCheck(p2, alertSound);
+        CheckBox alertVibrate = tacticalCheck("报警振动", "VIBRATE",
+                AprsIsPrefs.getAlertVibrate(pluginContext),
+                (b, c) -> AprsIsPrefs.setAlertVibrate(pluginContext, c));
+        addTacticalCheck(p2, alertVibrate);
 
-        // 紧急告警（1.3.0）：Mic-E M7/M6 与 SOS 文本。
-        final Context ctx = pluginContext;
-        root.addView(buildLabel("紧急告警"), matchWrap());
-
-        root.addView(alertBox("收到 Mic-E 紧急(M7) / 优先(M6) 时报警",
-                AprsIsPrefs.getAlertMicE(ctx),
-                (b, c) -> AprsIsPrefs.setAlertMicE(ctx, c)), matchWrap());
-
-        root.addView(alertBox("收到含 SOS / MAYDAY / EMERGENCY / HELP 的文本消息时报警",
-                AprsIsPrefs.getAlertSos(ctx),
-                (b, c) -> AprsIsPrefs.setAlertSos(ctx, c)), matchWrap());
-
-        root.addView(alertBox("报警发声（响 5 次，间隔 1 秒；勿扰时静音）",
-                AprsIsPrefs.getAlertSound(ctx),
-                (b, c) -> AprsIsPrefs.setAlertSound(ctx, c)), matchWrap());
-
-        root.addView(alertBox("报警振动",
-                AprsIsPrefs.getAlertVibrate(ctx),
-                (b, c) -> AprsIsPrefs.setAlertVibrate(ctx, c)), matchWrap());
-
+        LinearLayout toneRow = new LinearLayout(pluginContext);
+        toneRow.setOrientation(LinearLayout.HORIZONTAL);
+        toneRow.setPadding(0, dp(7), 0, dp(2));
+        TextView toneLbl = new TextView(pluginContext);
+        toneLbl.setText("提示音");
+        toneLbl.setTextColor(TC_DIM);
+        toneLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        toneRow.addView(toneLbl, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         Spinner toneSpinner = new Spinner(pluginContext);
-        toneSpinner.setBackgroundColor(0xFF37474F);
         final String[] toneLabels = new String[]{"内置双音", "内置脉冲",
-                "系统提示音（系统需要开启声音通知权限）"};
+                "系统提示音（需开启声音通知权限）"};
         ArrayAdapter<String> toneAdapter = new ArrayAdapter<String>(pluginContext,
                 android.R.layout.simple_spinner_item, toneLabels) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 View v = super.getView(position, convertView, parent);
                 if (v instanceof TextView) {
-                    ((TextView) v).setTextColor(0xFFECEFF1);
-                    ((TextView) v).setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                    ((TextView) v).setTextColor(TC_TEXT);
+                    ((TextView) v).setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
                 }
-                v.setBackgroundColor(0xFF37474F);
+                v.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
                 return v;
             }
 
@@ -529,22 +612,22 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             public View getDropDownView(int position, View convertView, ViewGroup parent) {
                 View v = super.getDropDownView(position, convertView, parent);
                 if (v instanceof TextView) {
-                    ((TextView) v).setTextColor(0xFFECEFF1);
-                    ((TextView) v).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                    ((TextView) v).setTextColor(TC_TEXT);
+                    ((TextView) v).setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
                     v.setPadding(dp(10), dp(8), dp(10), dp(8));
                 }
-                v.setBackgroundColor(0xFF37474F);
+                v.setBackgroundColor(TC_PANEL);
                 return v;
             }
         };
         toneAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         toneSpinner.setAdapter(toneAdapter);
-        String tone = AprsIsPrefs.getAlertTone(ctx);
+        String tone = AprsIsPrefs.getAlertTone(pluginContext);
         toneSpinner.setSelection("pulse".equals(tone) ? 1 : ("system".equals(tone) ? 2 : 0));
         toneSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                AprsIsPrefs.setAlertTone(ctx, position == 2 ? "system"
+                AprsIsPrefs.setAlertTone(pluginContext, position == 2 ? "system"
                         : (position == 1 ? "pulse" : "twotone"));
             }
 
@@ -552,192 +635,122 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
-        root.addView(toneSpinner, matchWrap());
+        toneRow.addView(toneSpinner, new LinearLayout.LayoutParams(dp(150),
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        p2.addView(toneRow, matchWrap());
+        p2.addView(tacticalHint("M7/SOS 红色，M6 橙红；点条目地图居中放大；10 分钟后自动消失。"), matchWrap());
 
-        TextView alertHint = new TextView(pluginContext);
-        alertHint.setText("红色=M7 紧急 / SOS；橙红色=M6 优先。点击提示条目：地图居中并放大到 1 km。"
-                + "M7 收到同台非紧急帧即撤销；告警条目 10 分钟后自动消失（左下角最多显示最新 3 条）。");
-        alertHint.setTextColor(0xFF78909C);
-        alertHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        alertHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(alertHint, matchWrap());
+        settingPages[2] = p2;
+        root.addView(p2, matchWrap());
 
-        // 网关分组标题（电台 RF ↔ APRS-IS 服务器转发开关）。
-        root.addView(buildLabel("网关"), matchWrap());
+        // ============ 页 3：网关 GW ============
+        LinearLayout p3 = new LinearLayout(pluginContext);
+        p3.setOrientation(LinearLayout.VERTICAL);
+        p3.setPadding(0, dp(4), 0, dp(4));
 
-        // RF→IS gateway: forward radio frames to the APRS-IS server
+        p3.addView(tacticalGroup("01 // 转发", "FORWARD"), matchWrap());
         uplinkBox = new CheckBox(pluginContext);
-        uplinkBox.setText("电台收到-->转发服务器 RF-->IS");
-        uplinkBox.setTextColor(0xFFCCCCCC);
-        uplinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        uplinkBox.setPadding(0, dp(2), 0, dp(2));
         uplinkBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setUplinkEnabled(checked);
             }
         });
-        root.addView(uplinkBox, matchWrap());
-
-        // IS→RF 下行：服务器收到的台站转发到电台发射（网关下方）。
-        // 转发集合 = 服务器按“显示呼号 ∪ 范围”过滤后的台站；与语音共用发射机，
-        // 开启时自动关闭语音网关（PTT 期间下行自动跳过）。
+        p3.addView(tacticalSwitchRow("电台收到 → 转发服务器（RF→IS）", "RF→IS", uplinkBox), matchWrap());
         rfDownlinkBox = new CheckBox(pluginContext);
-        rfDownlinkBox.setText("服务器-->电台发射 IS--RF");
-        rfDownlinkBox.setTextColor(0xFFCCCCCC);
-        rfDownlinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        rfDownlinkBox.setPadding(0, dp(2), 0, dp(10));
         rfDownlinkBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setRfDownlink(checked);
             }
         });
-        root.addView(rfDownlinkBox, matchWrap());
+        p3.addView(tacticalSwitchRow("服务器 → 电台发射（IS→RF）", "IS→RF", rfDownlinkBox), matchWrap());
+        p3.addView(tacticalHint("两者都开 = 双向转发；与语音共用发射机。"), matchWrap());
 
-        TextView uplinkHint = new TextView(pluginContext);
-        uplinkHint.setText("网关:开启一个是单向转发，RF-->IS或IS--RF,双向转发需要两个都开启，RF<-->IS。");
-        uplinkHint.setTextColor(0xFF78909C);
-        uplinkHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        uplinkHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(uplinkHint, matchWrap());
-
-        // Voice gateway: Bluetooth audio channel (SBC) + bottom-left PTT button
+        p3.addView(tacticalGroup("02 // 语音 · 中继 · 同步", "RELAY"), matchWrap());
         voiceBox = new CheckBox(pluginContext);
-        voiceBox.setText("语音网关（蓝牙语音双向 + 左下角 PTT）");
-        voiceBox.setTextColor(0xFFCCCCCC);
-        voiceBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        voiceBox.setPadding(0, dp(2), 0, dp(2));
         voiceBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setVoiceEnabled(checked);
             }
         });
-        root.addView(voiceBox, matchWrap());
+        p3.addView(tacticalSwitchRow("语音网关（蓝牙语音 + PTT）", "VOICE", voiceBox), matchWrap());
 
-        TextView voiceHint = new TextView(pluginContext);
-        voiceHint.setText("开启后：电台语音经蓝牙 → 手机喇叭；按住面板上的 PTT，"
-                + "手机麦克风 → 电台发射。需要蓝牙与录音权限。");
-        voiceHint.setTextColor(0xFF78909C);
-        voiceHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        voiceHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(voiceHint, matchWrap());
-
-        // APRS 中继：RF→RF digipeater（单信道，收当前信道转当前信道）。
-        // 与语音网关共用发射机 —— 开启时自动关闭语音网关（manager 内处理）。
         digiBox = new CheckBox(pluginContext);
-        digiBox.setText("APRS 中继（电台收到 → 同信道再发射）");
-        digiBox.setTextColor(0xFFCCCCCC);
-        digiBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        digiBox.setPadding(0, dp(2), 0, dp(2));
         digiBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setDigiEnabled(checked);
                 if (checked && !manager.isDigiEnabled()) {
-                    syncDigiBox(); // 未设置呼号 → 回弹（LOG 里已提示原因）
+                    syncDigiBox(); // 未设置呼号 → 回弹
                 }
             }
         });
-        root.addView(digiBox, matchWrap());
+        p3.addView(tacticalSwitchRow("APRS 中继（收到 → 同信道再发射）", "DIGI", digiBox), matchWrap());
+        p3.addView(tacticalHint("开启会自动关闭语音网关（共用发射机）；标准中继只转 WIDE1-1 或含本台呼号的包。"), matchWrap());
 
-        // 中继选项后的标注：说明开中继的默认联动行为（自动关语音网关）。
-        TextView digiNote = new TextView(pluginContext);
-        digiNote.setText("※ 开启后会自动关闭语音网关（共用发射机）；"
-                + "勾选下方“强制开启语音网关”可同时开，语音 PTT 期间中继自动暂停。");
-        digiNote.setTextColor(0xFF78909C);
-        digiNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        digiNote.setPadding(0, dp(2), 0, dp(4));
-        root.addView(digiNote, matchWrap());
-
-        TextView digiHint = new TextView(pluginContext);
-        digiHint.setText("标准中继：只转发 WIDE1-1 或含本台呼号的包，自动加本台呼号路径"
-                + "并防回环。中继使用上方“呼号”。");
-        digiHint.setTextColor(0xFF78909C);
-        digiHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        digiHint.setPadding(0, dp(2), 0, dp(4));
-        root.addView(digiHint, matchWrap());
-
-        // 强制开启语音网关（APRS 中继下方）：勾选后开中继不再自动关闭语音网关。
-        // 与语音网关共用发射机 —— 运行时仍 PTT 优先，中继在语音发射期间自动跳过。
         digiCoexistBox = new CheckBox(pluginContext);
-        digiCoexistBox.setText("强制开启语音网关（开中继时不自动关闭，需设备性能较好）");
-        digiCoexistBox.setTextColor(0xFFCCCCCC);
-        digiCoexistBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        digiCoexistBox.setPadding(0, dp(2), 0, dp(10));
         digiCoexistBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setDigiCoexist(checked);
             }
         });
-        root.addView(digiCoexistBox, matchWrap());
+        p3.addView(tacticalSwitchRow("强制语音网关共存（需设备性能较好）", "COEXIST", digiCoexistBox), matchWrap());
 
-        // RF 信标同步 OTS：RF 收到的 APRS 信标注入 ATAK SA 网络（随已连接的
-        // TakServer/OTS 自动上行）。无需配置服务器，仅一个开关。
         cotUplinkBox = new CheckBox(pluginContext);
-        cotUplinkBox.setText("RF 信标同步 TAKserver（注入 ATAK SA 网络，需已连接 TakServer）");
-        cotUplinkBox.setTextColor(0xFFCCCCCC);
-        cotUplinkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        cotUplinkBox.setPadding(0, dp(2), 0, dp(10));
         cotUplinkBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setCotUplink(checked);
             }
         });
-        root.addView(cotUplinkBox, matchWrap());
+        p3.addView(tacticalSwitchRow("RF 信标同步 TAKserver（需已连接）", "COT-UL", cotUplinkBox), matchWrap());
 
-        // 把手机 GPS 坐标喂给蓝牙电台：电台自己没定上位（室内/冷启动）时，
-        // 它的信标里就没有经纬度，既不图上也不画线；喂进去之后信标带坐标。
         feedGpsBox = new CheckBox(pluginContext);
-        feedGpsBox.setText("把手机 GPS 坐标喂给电台（电台没定位也能发带坐标的信标）");
-        feedGpsBox.setTextColor(0xFFCCCCCC);
-        feedGpsBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        feedGpsBox.setPadding(0, dp(2), 0, dp(2));
         feedGpsBox.setOnCheckedChangeListener((b, checked) -> {
             if (manager != null) {
                 manager.setFeedPhoneGps(checked);
             }
         });
-        root.addView(feedGpsBox, matchWrap());
+        p3.addView(tacticalSwitchRow("把手机 GPS 喂给电台（没定位也能发坐标）", "GPS", feedGpsBox), matchWrap());
+        p3.addView(tacticalHint("坐标取 ATAK 蓝点，每 15 秒写一次；电台自己定位后以其 GPS 为准。"), matchWrap());
 
-        TextView feedGpsHint = new TextView(pluginContext);
-        feedGpsHint.setText("坐标取自 ATAK 自身的蓝点（与连线终点同一个点），每 15 秒写一次电台；"
-                + "电台自己定位成功后仍以自身 GPS 为准。");
-        feedGpsHint.setTextColor(0xFF78909C);
-        feedGpsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        feedGpsHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(feedGpsHint, matchWrap());
+        settingPages[3] = p3;
+        root.addView(p3, matchWrap());
 
-        // Range filter (km, centred on the current map view)
-        root.addView(buildLabel("范围（km，以地图中心为圆心）"), matchWrap());
-        rangeField = buildEditText(AprsIsPrefs.DEFAULT_RANGE_KM,
-                InputType.TYPE_CLASS_NUMBER);
-        autoSave(rangeField, AprsIsPrefs::setRangeKm);
-        root.addView(rangeField, matchWrap());
-
-        TextView rangeHint = new TextView(pluginContext);
-        rangeHint.setText("留空/0 = 不限范围 · 例如 2000 ≈ 全国 · "
-                + "服务器按地图中心半径推送电台");
-        rangeHint.setTextColor(0xFF78909C);
-        rangeHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        rangeHint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(rangeHint, matchWrap());
+        // ---- 底部状态条 ----
+        LinearLayout footer = new LinearLayout(pluginContext);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setBackgroundColor(TC_PANEL);
+        footer.setPadding(dp(12), dp(9), dp(12), dp(9));
+        TextView footL = new TextView(pluginContext);
+        footL.setText("●  LINK IDLE");
+        footL.setTextColor(TC_LIGHT);
+        footL.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        footL.setTypeface(Typeface.MONOSPACE);
+        footer.addView(footL, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView footR = new TextView(pluginContext);
+        footR.setText("v" + com.atakmap.plugins.aprsfeed.BuildConfig.PLUGIN_VERSION + " · 5.6.0");
+        footR.setTextColor(TC_HINT);
+        footR.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        footR.setTypeface(Typeface.MONOSPACE);
+        footer.addView(footR, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(footer, matchWrap());
 
         scroll.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
         settingsView = scroll;
+        selectSettingTab(0);
     }
-
+    /** Builds the main panel — matte tactical layout. */
     private void ensurePanel() {
         if (panelView != null) {
             return;
         }
-        // The whole panel is a plain LinearLayout (NOT an outer ScrollView):
-        // an outer ScrollView would intercept vertical drags and the inner LOG
-        // ScrollView would never scroll — that was why the LOG content stayed
-        // stuck. Upper area scrolls inside its own ScrollView; the LOG window
-        // sits fixed at the bottom with a square height and scrolls internally.
         LinearLayout root = new LinearLayout(pluginContext);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+        root.setBackgroundColor(TC_BG);
+        root.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         ScrollView upper = new ScrollView(pluginContext);
         LinearLayout body = new LinearLayout(pluginContext);
@@ -749,171 +762,170 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         root.addView(upper, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Title（右侧小字标注插件版本号，便于真机快速确认装的是哪一版）
-        LinearLayout titleRow = new LinearLayout(pluginContext);
-        titleRow.setOrientation(LinearLayout.HORIZONTAL);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(pluginContext);
-        title.setText("APRS 工具");
-        title.setTextColor(0xFF00BCD4);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        titleRow.addView(title);
-        TextView version = new TextView(pluginContext);
-        version.setText(" v" + com.atakmap.plugins.aprsfeed.BuildConfig.PLUGIN_VERSION);
-        version.setTextColor(0xFF90A4AE);
-        version.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        vlp.leftMargin = dp(6);
-        vlp.topMargin = dp(6);
-        titleRow.addView(version, vlp);
-        body.addView(titleRow, matchWrap());
+        // ---- Header: diamond + title / version / subtitle + status lights ----
+        LinearLayout header = new LinearLayout(pluginContext);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(TC_PANEL);
+        header.setPadding(dp(10), dp(10), dp(10), dp(10));
+        View diamond = new View(pluginContext);
+        diamond.setBackgroundColor(TC_ACCENT);
+        diamond.setRotation(45f);
+        header.addView(diamond, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        LinearLayout headerText = new LinearLayout(pluginContext);
+        headerText.setOrientation(LinearLayout.VERTICAL);
+        TextView hTitle = new TextView(pluginContext);
+        hTitle.setText("APRS 工具  v" + com.atakmap.plugins.aprsfeed.BuildConfig.PLUGIN_VERSION);
+        hTitle.setTextColor(0xFFB8CFC7);
+        hTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        hTitle.setTypeface(Typeface.MONOSPACE);
+        headerText.addView(hTitle, matchWrap());
+        TextView hSub = new TextView(pluginContext);
+        hSub.setText("APRS-IS · KISS TNC · 网关 · 中继");
+        hSub.setTextColor(TC_HINT);
+        hSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        hSub.setPadding(0, dp(2), 0, 0);
+        headerText.addView(hSub, matchWrap());
+        header.addView(headerText, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout lights = new LinearLayout(pluginContext);
+        lights.setOrientation(LinearLayout.HORIZONTAL);
+        lights.setGravity(Gravity.CENTER_VERTICAL);
+        for (int lc : new int[] { TC_LIGHT, TC_LIGHT, TC_AMBER }) {
+            View dot = new View(pluginContext);
+            dot.setBackgroundColor(lc);
+            lights.addView(dot, new LinearLayout.LayoutParams(dp(6), dp(6)));
+        }
+        header.addView(lights, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        body.addView(header, matchWrap());
 
-        TextView subtitle = new TextView(pluginContext);
-        subtitle.setText("APRS-IS 网络收发 · 蓝牙电台 KISS TNC · "
-                + "语音双向与 PTT 远程发射 · RF→IS 网关 · APRS 中继 · 双向网关");
-        subtitle.setTextColor(LABEL_COLOR);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        subtitle.setPadding(0, dp(2), 0, dp(10));
-        body.addView(subtitle, matchWrap());
-
-        // 两个独立子页：发消息 / 设置（不再把手动发送挤进设置页）
+        // ---- Entry buttons: 发消息 / 设置 ----
         LinearLayout entryRow = new LinearLayout(pluginContext);
         entryRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        Button sendButton = new Button(pluginContext);
-        sendButton.setText("发消息");
-        sendButton.setTextColor(Color.WHITE);
-        sendButton.setBackgroundColor(0xFF00695C);
+        entryRow.setPadding(0, dp(12), 0, 0);
+        Button sendButton = tacticalButton("发消息", true);
         sendButton.setOnClickListener(v -> showSendPage());
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        slp.rightMargin = dp(6);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        slp.rightMargin = dp(5);
         entryRow.addView(sendButton, slp);
-
-        Button settingsButton = new Button(pluginContext);
-        settingsButton.setText("设置");
-        settingsButton.setTextColor(Color.WHITE);
-        settingsButton.setBackgroundColor(0xFF37474F);
+        Button settingsButton = tacticalButton("设置", false);
         settingsButton.setOnClickListener(v -> showSettings());
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        glp.leftMargin = dp(6);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        glp.leftMargin = dp(5);
         entryRow.addView(settingsButton, glp);
         body.addView(entryRow, matchWrap());
 
-        TextView settingsHint = new TextView(pluginContext);
-        settingsHint.setText("「发消息」单独一页（目标呼号 + 内容）；"
-                + "「设置」放服务器 / 呼号 / 验证码 / 过滤 / 范围 / 中继等参数");
-        settingsHint.setTextColor(0xFF78909C);
-        settingsHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        settingsHint.setPadding(0, dp(2), 0, dp(10));
-        body.addView(settingsHint, matchWrap());
-
-        // ------------------------------------------------------------------
-        // Bluetooth TNC (radio) source — e.g. VGC VR-N76 KISS TNC
-        // ------------------------------------------------------------------
-        TextView btTitle = new TextView(pluginContext);
-        btTitle.setText("蓝牙 TNC（电台）");
-        btTitle.setTextColor(0xFFFFB74D);
-        btTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        btTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        btTitle.setPadding(0, dp(8), 0, dp(2));
-        body.addView(btTitle, matchWrap());
-
-        body.addView(buildLabel("电台设备（蓝牙已配对）"), matchWrap());
+        // ---- LINK-01: Bluetooth TNC ----
+        body.addView(tacticalGroup("蓝牙电台", "LINK-01"), matchWrap());
+        LinearLayout btBox = tacticalBox();
         btDeviceSpinner = new Spinner(pluginContext);
-        btDeviceSpinner.setPadding(0, dp(2), 0, dp(2));
-        body.addView(btDeviceSpinner, matchWrap());
-
+        btDeviceSpinner.setPadding(dp(8), dp(6), dp(8), dp(6));
+        btBox.addView(tacticalKVRow("设备", btDeviceSpinner));
         btStatusView = new TextView(pluginContext);
-        btStatusView.setTextColor(0xFF80CBC4);
+        btStatusView.setTextColor(TC_AMBER);
         btStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        btStatusView.setPadding(0, dp(2), 0, dp(6));
-        body.addView(btStatusView, matchWrap());
-
-        btToggleButton = new Button(pluginContext);
-        btToggleButton.setText("连接电台");
-        btToggleButton.setTextColor(Color.WHITE);
-        btToggleButton.setBackgroundColor(0xFF00695C);
+        btBox.addView(tacticalKVRow("状态", btStatusView));
+        body.addView(btBox, matchWrap());
+        btToggleButton = tacticalButton("连接电台", true);
+        LinearLayout.LayoutParams btlp = matchWrap();
+        btlp.topMargin = dp(6);
+        body.addView(btToggleButton, btlp);
         btToggleButton.setOnClickListener(v -> onBtToggleClicked());
-        body.addView(btToggleButton, matchWrap());
 
-        // Network status — right below the radio-connect button (user request).
-        body.addView(buildLabel("Status"), matchWrap());
+        // ---- LINK-02: APRS server ----
+        body.addView(tacticalGroup("APRS 网络", "LINK-02"), matchWrap());
+        LinearLayout netBox = tacticalBox();
         statusView = new TextView(pluginContext);
-        statusView.setTextColor(STATUS_COLOR);
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        statusView.setPadding(0, dp(2), 0, dp(4));
-        statusView.setText("stopped");
-        body.addView(statusView, matchWrap());
-
-        // Buttons row: single Start/Stop toggle + Clear Map
-        LinearLayout buttons = new LinearLayout(pluginContext);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(0, dp(4), 0, 0);
-
-        toggleButton = new Button(pluginContext);
-        toggleButton.setText("连接服务器");
-        toggleButton.setTextColor(Color.WHITE);
-        toggleButton.setBackgroundColor(0xFF1B5E20);
+        statusView.setTextColor(TC_OFF);
+        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        statusView.setText("[ stopped ]");
+        netBox.addView(tacticalKVRow("服务器", statusView));
+        body.addView(netBox, matchWrap());
+        LinearLayout netBtns = new LinearLayout(pluginContext);
+        netBtns.setOrientation(LinearLayout.HORIZONTAL);
+        netBtns.setPadding(0, dp(6), 0, 0);
+        toggleButton = tacticalButton("连接服务器", true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.rightMargin = dp(5);
+        netBtns.addView(toggleButton, tlp);
+        Button clearButton = tacticalButton("清空地图", false);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(5);
+        netBtns.addView(clearButton, clp);
+        body.addView(netBtns, matchWrap());
         toggleButton.setOnClickListener(v -> onToggleClicked());
-        buttons.addView(toggleButton, new LinearLayout.LayoutParams(0,
-                dp(44), 1f));
-
-        Button clearButton = new Button(pluginContext);
-        clearButton.setText("清空地图");
-        clearButton.setTextColor(Color.WHITE);
-        clearButton.setBackgroundColor(0xFF455A64);
         clearButton.setOnClickListener(v -> {
             if (manager != null) {
                 manager.clearMap();
             }
             toast("APRS-IS 台站已清空，重新接收中");
         });
-        buttons.addView(clearButton, new LinearLayout.LayoutParams(0,
-                dp(44), 1f));
 
-        body.addView(buttons, matchWrap());
-
-        // Main-panel PTT: hold to transmit, release to stop.
-        // (The round bottom-left map PTT is a separate map widget; both drive
-        // the same VoiceGateway.)
-        // 当前收听信道（名称 + 频率）显示区 — 位于 PTT 上方（用户要求）。
-        // 右侧空位放「电台呼号」：从电台 BSS 设置读回的自有呼号（含 SSID），
-        // 用来现场核对「读到的到底是不是这台电台自己的呼号」。
-        LinearLayout channelRow = new LinearLayout(pluginContext);
-        channelRow.setOrientation(LinearLayout.HORIZONTAL);
-
+        // ---- TELEMETRY: channel + self callsign ----
+        body.addView(tacticalGroup("遥测", "TELEMETRY"), matchWrap());
+        LinearLayout teleRow = new LinearLayout(pluginContext);
+        teleRow.setOrientation(LinearLayout.HORIZONTAL);
+        teleRow.setPadding(0, dp(6), 0, 0);
+        LinearLayout chCard = new LinearLayout(pluginContext);
+        chCard.setOrientation(LinearLayout.VERTICAL);
+        chCard.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        chCard.setPadding(dp(10), dp(8), dp(8), dp(8));
+        TextView chLbl = new TextView(pluginContext);
+        chLbl.setText("信道 CHANNEL");
+        chLbl.setTextColor(TC_HINT);
+        chLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        chCard.addView(chLbl, matchWrap());
         channelView = new TextView(pluginContext);
-        channelView.setTextColor(0xFFFFAB40);
+        channelView.setTextColor(TC_AMBER);
         channelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        channelView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        channelView.setPadding(0, dp(8), 0, dp(2));
-        channelView.setText("信道：--");
-        channelRow.addView(channelView, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
+        channelView.setTypeface(Typeface.MONOSPACE);
+        channelView.setPadding(0, dp(4), 0, 0);
+        channelView.setText("-- / -- MHz");
+        chCard.addView(channelView, matchWrap());
+        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        chlp.rightMargin = dp(4);
+        teleRow.addView(chCard, chlp);
+        LinearLayout callCard = new LinearLayout(pluginContext);
+        callCard.setOrientation(LinearLayout.VERTICAL);
+        callCard.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        callCard.setPadding(dp(8), dp(8), dp(10), dp(8));
+        TextView callLbl = new TextView(pluginContext);
+        callLbl.setText("电台呼号 SELF");
+        callLbl.setTextColor(TC_HINT);
+        callLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        callCard.addView(callLbl, matchWrap());
         radioCallView = new TextView(pluginContext);
-        radioCallView.setTextColor(0xFFFFEB3B);   // 与「本机电台」黄线同色
-        radioCallView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        radioCallView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        radioCallView.setPadding(dp(8), dp(8), 0, dp(2));
-        radioCallView.setText("电台呼号：--");
-        channelRow.addView(radioCallView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        body.addView(channelRow, matchWrap());
+        radioCallView.setTextColor(0xFFC8D6D1);
+        radioCallView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        radioCallView.setTypeface(Typeface.MONOSPACE);
+        radioCallView.setPadding(0, dp(4), 0, 0);
+        radioCallView.setText("--");
+        callCard.addView(radioCallView, matchWrap());
+        LinearLayout.LayoutParams calllp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        calllp.leftMargin = dp(4);
+        teleRow.addView(callCard, calllp);
+        body.addView(teleRow, matchWrap());
 
-        TextView pttLabel = buildLabel("PTT 远程发射（按住发射，松开停止）");
-        body.addView(pttLabel, matchWrap());
+        // ---- PTT ----
+        body.addView(tacticalGroup("远程发射", "PTT"), matchWrap());
         pttButton = new Button(pluginContext);
-        pttButton.setText("PTT");
-        pttButton.setTextColor(Color.WHITE);
-        pttButton.setBackgroundColor(0xFF2E7D32); // green = idle
-        pttButton.setPadding(0, dp(12), 0, dp(12));
+        pttButton.setText("按住发射 · HOLD TO TX");
+        pttButton.setTextColor(0xFFC8D6D1);
+        pttButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        pttButton.setAllCaps(false);
+        pttButton.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        pttButton.setPadding(0, dp(13), 0, dp(13));
+        LinearLayout.LayoutParams pttlp = matchWrap();
+        pttlp.topMargin = dp(6);
+        body.addView(pttButton, pttlp);
         pttButton.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent e) {
@@ -922,31 +934,28 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                         if (manager != null) {
                             manager.pttPress();
                         }
-                        v.setBackgroundColor(0xFFC62828); // red = transmitting
+                        pttButton.setText("正在发射 ● TX");
+                        pttButton.setTextColor(0xFFE8A89C);
+                        v.setBackground(tacticalRect(0xFF2A1C1A, 0xFFA85C4C));
                         return true;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         if (manager != null) {
                             manager.pttRelease();
                         }
-                        v.setBackgroundColor(0xFF2E7D32);
+                        pttButton.setText("按住发射 · HOLD TO TX");
+                        pttButton.setTextColor(0xFFC8D6D1);
+                        v.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
                         return true;
                 }
                 return false;
             }
         });
-        body.addView(pttButton, matchWrap());
 
-        // LOG window — INSIDE the panel's single scroll area (so it follows
-        // the screen when the user scrolls the panel) but a FIXED-SIZE window
-        // (below the PTT button) with its own internal vertical scroll.
-        // Content is newest-at-the-bottom and auto-scrolls down; the fixed
-        // height means the LOG never pushes the controls above it.
-        body.addView(buildLabel("LOG (last " + MAX_LOG_LINES + " lines)"), matchWrap());
+        // ---- LOG window ----
+        body.addView(tacticalGroup("日志", "LOG"), matchWrap());
         logScroll = new ScrollView(pluginContext);
         logScroll.setFillViewport(false);
-        // The inner LOG ScrollView must win the vertical gesture inside its
-        // window; ask the outer panel ScrollView not to intercept.
         logScroll.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent ev) {
@@ -958,18 +967,61 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         });
         logView = new TextView(pluginContext);
         logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        logView.setTextColor(0xFF90A4AE);
-        logView.setTypeface(android.graphics.Typeface.MONOSPACE);
-        logView.setPadding(dp(4), dp(2), dp(4), dp(2));
+        logView.setTextColor(TC_DIM);
+        logView.setTypeface(Typeface.MONOSPACE);
+        logView.setPadding(dp(6), dp(6), dp(6), dp(6));
+        logScroll.setBackground(tacticalRect(0xFF0F1417, TC_BORDER));
         logScroll.addView(logView, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
-        // Fixed height — never WRAP_CONTENT, so the LOG can't push the rest
-        // of the panel off screen.
-        body.addView(logScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
+        LinearLayout.LayoutParams loglp = matchWrap();
+        loglp.topMargin = dp(6);
+        loglp.height = dp(140);
+        body.addView(logScroll, loglp);
 
         panelView = root;
+    }
+
+    /** Matte tactical button. */
+    private Button tacticalButton(String text, boolean primary) {
+        Button b = new Button(pluginContext);
+        b.setText(text);
+        b.setTextColor(primary ? TC_SOFT : TC_TEXT);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setAllCaps(false);
+        b.setBackground(tacticalRect(TC_FIELD, primary ? TC_ACCENT : TC_BORDER));
+        b.setPadding(dp(8), dp(9), dp(8), dp(9));
+        return b;
+    }
+
+    /** Bordered container for key/value rows. */
+    private LinearLayout tacticalBox() {
+        LinearLayout box = new LinearLayout(pluginContext);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        return box;
+    }
+
+    /** One key/value row inside a tactical box. */
+    private LinearLayout tacticalKVRow(String label, View value) {
+        LinearLayout row = new LinearLayout(pluginContext);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(8), dp(10), dp(8));
+        TextView l = new TextView(pluginContext);
+        l.setText(label);
+        l.setTextColor(TC_DIM);
+        l.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        row.addView(l, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (value instanceof TextView) {
+            ((TextView) value).setTypeface(Typeface.MONOSPACE);
+        }
+        row.addView(value, vp);
+        return row;
     }
 
     /** Single toggle: press to start, press again to stop. */
@@ -1000,7 +1052,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         boolean running = manager != null && manager.isRunning();
         toggleButton.setText(running ? "断开服务器" : "连接服务器");
-        toggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF1B5E20);
+        toggleButton.setTextColor(running ? TC_LIGHT : TC_SOFT);
+        toggleButton.setBackground(tacticalRect(TC_FIELD, running ? TC_LIGHT : TC_ACCENT));
     }
 
     /** Syncs the 读取服务器数据 checkbox with the saved setting. */
@@ -1319,7 +1372,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
         boolean running = manager != null && manager.isTncRunning();
         btToggleButton.setText(running ? "断开电台" : "连接电台");
-        btToggleButton.setBackgroundColor(running ? 0xFFB71C1C : 0xFF00695C);
+        btToggleButton.setTextColor(running ? TC_LIGHT : TC_SOFT);
+        btToggleButton.setBackground(tacticalRect(TC_FIELD, running ? TC_LIGHT : TC_ACCENT));
     }
 
     /** Current bonded device MACs in spinner order (empty string = none). */
@@ -1366,7 +1420,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             // Connected → highlight the radio name so it is easy to spot.
             if (status.startsWith("TNC connected")
                     || status.startsWith("TNC 已连接")) {
-                btStatusView.setTextColor(0xFFA5D6A7);
+                btStatusView.setTextColor(TC_LIGHT);
                 btStatusView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                 btStatusView.setText(status);
                 // Auto-start the voice gateway on radio connect when the
@@ -1376,7 +1430,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                     manager.startVoice();
                 }
             } else {
-                btStatusView.setTextColor(0xFF80CBC4);
+                btStatusView.setTextColor(TC_SOFT);
                 btStatusView.setTypeface(android.graphics.Typeface.DEFAULT);
                 String s = status.trim();
                 // Disconnected/stopped → clear; the radio name appears again
@@ -1532,7 +1586,197 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         }
     }
 
-    /** 设置面板里的复选框（统一字号/颜色/间距）。 */
+    // ------------------------------------------------------------------
+    // 设置面板：哑光战术风 UI 构件
+    // ------------------------------------------------------------------
+
+    /** 深炭填充 + 哑光边框的矩形背景（用于开关行、输入框、Tab）。 */
+    private GradientDrawable tacticalRect(int bg, int border) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setColor(bg);
+        d.setCornerRadius(dp(2));
+        if (border != 0) {
+            d.setStroke(1, border);
+        }
+        return d;
+    }
+
+    /** 分组头：左侧灰绿竖条 + 中文标题 + 右侧英文代号。 */
+    private LinearLayout tacticalGroup(String cn, String en) {
+        LinearLayout row = new LinearLayout(pluginContext);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBackgroundColor(TC_PANEL);
+        row.setPadding(dp(8), dp(8), dp(10), dp(8));
+        View bar = new View(pluginContext);
+        bar.setBackgroundColor(TC_ACCENT);
+        row.addView(bar, new LinearLayout.LayoutParams(dp(3), dp(14)));
+        TextView t = new TextView(pluginContext);
+        t.setText(cn);
+        t.setTextColor(TC_TEXT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(8), 0, 0, 0);
+        row.addView(t, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView code = new TextView(pluginContext);
+        code.setText(en);
+        code.setTextColor(TC_HINT);
+        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        code.setTypeface(Typeface.MONOSPACE);
+        row.addView(code, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    /** 说明文字：暗灰小字。 */
+    private TextView tacticalHint(String s) {
+        TextView t = new TextView(pluginContext);
+        t.setText(s);
+        t.setTextColor(TC_HINT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        t.setPadding(0, dp(3), 0, dp(6));
+        return t;
+    }
+
+    /** 把输入框改成哑光战术样式。 */
+    private void styleTacticalEdit(EditText f) {
+        f.setTextColor(TC_SOFT);
+        f.setHintTextColor(TC_HINT);
+        f.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        f.setPadding(dp(10), dp(8), dp(10), dp(8));
+        f.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+    }
+
+    /** 输入行：小标签 + 输入框，整体作为一行加入页面。 */
+    private LinearLayout tacticalEditRow(String label, String en, EditText field) {
+        LinearLayout box = new LinearLayout(pluginContext);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(6), 0, dp(2));
+        LinearLayout lbl = new LinearLayout(pluginContext);
+        lbl.setOrientation(LinearLayout.HORIZONTAL);
+        TextView a = new TextView(pluginContext);
+        a.setText(label);
+        a.setTextColor(TC_DIM);
+        a.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        lbl.addView(a, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView b = new TextView(pluginContext);
+        b.setText(en);
+        b.setTextColor(TC_HINT);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        b.setTypeface(Typeface.MONOSPACE);
+        lbl.addView(b, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        box.addView(lbl, matchWrap());
+        box.addView(field, matchWrap());
+        return box;
+    }
+
+    /** 战术勾选框：选中=灰绿实心方块，未选中=暗框（StateListDrawable）。 */
+    private StateListDrawable tacticalCheckDrawable() {
+        StateListDrawable sld = new StateListDrawable();
+        GradientDrawable on = new GradientDrawable();
+        on.setShape(GradientDrawable.RECTANGLE);
+        on.setColor(TC_ACCENT);
+        on.setCornerRadius(dp(1));
+        on.setSize(dp(16), dp(16));
+        sld.addState(new int[]{android.R.attr.state_checked}, on);
+        GradientDrawable off = new GradientDrawable();
+        off.setShape(GradientDrawable.RECTANGLE);
+        off.setColor(TC_FIELD);
+        off.setStroke(1, TC_BORDER);
+        off.setCornerRadius(dp(1));
+        off.setSize(dp(16), dp(16));
+        sld.addState(new int[]{}, off);
+        return sld;
+    }
+
+    /** 统一设置复选框的战术样式。 */
+    private void styleTacticalCheck(CheckBox cb) {
+        cb.setTextColor(TC_TEXT);
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cb.setButtonDrawable(tacticalCheckDrawable());
+        cb.setPadding(0, dp(1), 0, dp(1));
+    }
+
+    /** 战术开关行：深炭底 + 中文标签 + 英文代号，复选框状态由调用方绑定。 */
+    private LinearLayout tacticalSwitchRow(String cn, String en, CheckBox cb) {
+        LinearLayout row = new LinearLayout(pluginContext);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        row.setPadding(dp(10), dp(9), dp(10), dp(9));
+        cb.setText(cn);
+        styleTacticalCheck(cb);
+        row.addView(cb, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView code = new TextView(pluginContext);
+        code.setText(en);
+        code.setTextColor(TC_HINT);
+        code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        code.setTypeface(Typeface.MONOSPACE);
+        code.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(code, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT));
+        return row;
+    }
+
+    /** 无字段引用的独立开关（紧急告警/离线消息等），返回已套用样式的复选框。 */
+    private CheckBox tacticalCheck(String cn, String en, boolean checked,
+                                   android.widget.CompoundButton.OnCheckedChangeListener l) {
+        CheckBox cb = new CheckBox(pluginContext);
+        cb.setChecked(checked);
+        cb.setOnCheckedChangeListener(l);
+        // 用外层行包裹并套用战术样式
+        LinearLayout row = tacticalSwitchRow(cn, en, cb);
+        // 存入行标签，稍后由调用方 addView(row)；返回 cb 便于状态绑定
+        cb.setTag(row);
+        return cb;
+    }
+
+    /** 把 tacticalCheck 生成的开关行加入父容器。 */
+    private void addTacticalCheck(LinearLayout parent, CheckBox cb) {
+        Object tag = cb.getTag();
+        if (tag instanceof LinearLayout) {
+            parent.addView((LinearLayout) tag, matchWrap());
+        }
+    }
+
+    /** 顶部分类 Tab（中文 + 英文代号）。 */
+    private TextView tacticalTab(String cn, String en) {
+        TextView t = new TextView(pluginContext);
+        t.setText(cn + "\n" + en);
+        t.setGravity(Gravity.CENTER);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        t.setPadding(dp(2), dp(6), dp(2), dp(6));
+        return t;
+    }
+
+    /** 切换设置面板分类（仅改可见性与 Tab 外观，不重建控件）。 */
+    private void selectSettingTab(int idx) {
+        activeSettingTab = idx;
+        if (settingPages == null || settingTabs == null) {
+            return;
+        }
+        for (int i = 0; i < settingPages.length; i++) {
+            settingPages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+            TextView t = settingTabs[i];
+            if (i == idx) {
+                t.setBackground(tacticalRect(TC_ACCENT, 0));
+                t.setTextColor(TC_BG);
+                t.setTypeface(Typeface.DEFAULT_BOLD);
+            } else {
+                t.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+                t.setTextColor(TC_DIM);
+                t.setTypeface(Typeface.DEFAULT);
+            }
+        }
+    }
+
+    /** 设置面板里的复选框（旧版，保留兼容）。 */
     private CheckBox alertBox(String text, boolean checked,
                               android.widget.CompoundButton.OnCheckedChangeListener l) {
         CheckBox cb = new CheckBox(pluginContext);

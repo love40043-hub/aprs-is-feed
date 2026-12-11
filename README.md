@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.4.1（versionCode 11401）** — 1.4.0 的收发修复版：补 `g/` 组消息过滤、去掉「未定位就掐断整条数据流」、关「读取服务器数据」时短消息与紧急/SOS 告警照样送达；详见 RELEASE-1.4.1.md
+- 当前版本：**1.4.2（versionCode 11402）** — 1.4.1 的 UI 与稳定性版：主面板/设置页改为哑光战术风、工具栏图标改透明剪影（修 ATAK tint 变纯白块）、AprsChatBridge 重试耗尽清理与轨迹滑动窗口两处内存优化；收发行为与 1.4.1 一致；详见 RELEASE-1.4.1.md
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
