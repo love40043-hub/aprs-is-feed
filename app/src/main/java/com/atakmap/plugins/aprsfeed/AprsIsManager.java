@@ -925,6 +925,11 @@ public final class AprsIsManager {
         }
     }
 
+    /** 供独立信道管理页读取/写入电台信道；未连接蓝牙电台时返回 null。 */
+    public RadioChannelReader getChannelReader() {
+        return channelReader;
+    }
+
     private void startChannelReader() {
         RadioChannelReader r = channelReader;
         if (r == null) {

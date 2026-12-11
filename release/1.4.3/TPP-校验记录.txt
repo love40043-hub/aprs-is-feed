@@ -1,0 +1,46 @@
+TPP 源码包 1.4.3 校验记录（2026-12-11）
+zip: APRS-IS-Feed-1.4.3-Feed-5.6.0-source-clean.zip  745746 B
+SHA-256: a7370f30091a9c7a7503c56f9e9f615d9a9e93cedaf11f4559daacfb1e3d9d23
+顶层目录: APRS-IS-Feed/   打包文件数: 137
+
+生成方式: git ls-files -z 已入库文件集合 + 当前工作区内容（含 1.4.3 未提交改动），
+          按 TPP 规范剔除 app/libs/、release/、build/、.git/、.takdev/、
+          local.properties、keystore.properties、*.jks、根目录历史 zip 后打包。
+          相对 1.4.2 包多一个 RELEASE-1.4.2.md（历史发行说明），无缺失文件。
+
+版本断言: build.gradle PLUGIN_VERSION = 1.4.3，versionCode 11403；README 当前版本同步 1.4.3。
+          面板页脚版本号动态读 BuildConfig.PLUGIN_VERSION，无硬编码残留。
+
+结构检查（全部通过）:
+  gradlew / gradlew.bat / gradle-wrapper.jar / atak-gradle-takdev.jar 存在
+  build.gradle / settings.gradle / app/src/main/assets/plugin.xml 存在
+  assets/APRS-Symbols-APRSdroid.zip（APRS 图标集，历史曾漏掉的资产）在包内
+  tools/sign-release.ps1 在包内
+  排除项 app/libs/ release/ local.properties .git/ .takdev/ /build/ 均为空
+
+内容检查: 5 个工作区改动文件（README.md、build.gradle、
+  AprsIsDropDownReceiver.java、AprsIsManager.java、RadioChannelReader.java）
+  与包内逐字节一致；包含发射侧长按 3 秒（TX_HOLD_MS=3000L / attachTxHold）、
+  写操作与电台事件通知转发刷新（scheduleCardRefresh / setRadioEventHook）、
+  单守不误激活双守（setActiveVfo 单守直接返回）等本版逻辑。
+
+独立重建编译（本次实测，非仅看大小）:
+  解压到全新目录，只补 app/libs/atak-civ/main.jar + 测试 keystore + local.properties
+  模拟 TPP 环境，./gradlew assembleCivDebug -PlocalDev=true → BUILD SUCCESSFUL 42s，
+  产物 ATAK-Plugin-APRSFeed-1.4.3-tpc-5.6.0-civ-debug.apk（595,919 B）。
+  无 .git 时 vcs 标签为 tpc，属正常差异；该 APK 仅为验证产物，不是发行包。
+
+包含的本版改动（相对 1.4.2）:
+  - 新增独立信道管理页：N76/N75 与外贸 UVPro 同源私有协议的信道读写
+    （GBK 中文名、180 信道恒列表）、主守候/副频道/APRS 数字信道设置、
+    单守/双守、CTCSS/DCS 哑音预设、删除信道、编辑与写入区折叠防误触
+  - 发消息页战术风重设计；主面板遥测区改为信道四宫格（标题行显示电台呼号）
+  - 顶部三个按钮亮边统一；主/副信道格去掉跳转，改为长按 3 秒切 PTT 发射侧并高亮
+  - 修复：首次打开副/APRS 信道格空白、点哑音弹窗导致 ATAK 闪退、
+    单守点主信道误激活双守、切模式后主页面信道框不马上变化
+  - 写操作完成与电台 EVENT_HT_* 通知即时刷新四宫格（900ms 防抖 + 1.5s 节流）
+
+提交与签名顺序: tak.gov 插件门户登记证书 SHA-256 / 申请白名单 →
+  本 zip 推进 TPP 源码仓触发云编译 → 拿回 APK 用 tools/sign-release.ps1
+  以发行密钥重签 → 上传 APK 走白名单审核。
+  发行密钥（release-keystore.jks）与 keystore.properties 不入库，本包也不含。

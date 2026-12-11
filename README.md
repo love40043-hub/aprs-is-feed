@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.4.2（versionCode 11402）** — 1.4.1 的 UI 与稳定性版：主面板/设置页改为哑光战术风、工具栏图标改透明剪影（修 ATAK tint 变纯白块）、AprsChatBridge 重试耗尽清理与轨迹滑动窗口两处内存优化；收发行为与 1.4.1 一致；详见 RELEASE-1.4.1.md
+- 当前版本：**1.4.3（versionCode 11403）** — 在 1.4.2 哑光战术风 UI 与稳定性优化基础上，新增独立信道管理页（N76/N75 与外贸 UVPro 同源私有协议：GBK 中文名、全 180 信道、主守候/副频道/APRS 数字信道设置、单守/双守、CTCSS/DCS 哑音预设、删除信道、编辑区折叠防误触）；发消息页战术风重设计；主面板遥测区改为信道四宫格并在标题行显示电台呼号；主/副信道格去掉跳转，改为**长按 3 秒**切 PTT 发射侧并高亮；写操作完成与电台设置变更通知即时刷新四宫格。收发行为与 1.4.1 一致。
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -126,7 +126,7 @@ D:\Doubao\APRS-IS-Feed-keys\release-keystore.jks   # PKCS12 / 别名 aprsfeed / 
 D:\Doubao\chats\2026-10-28\new-chat-1\APRS-IS-Feed\keystore.properties   # 口令与路径
 ```
 
-TAK.gov 白名单登记用证书指纹（1.3.1 这一版）：
+TAK.gov 白名单登记用证书指纹（1.3.1 起沿用，1.4.3 仍是同一份发行证书）：
 
 ```
 证书主体  CN=N0ABC, OU=APRS-IS Feed Plugin, O=love40043-hub, L=Zhengzhou, ST=Henan, C=CN
@@ -157,9 +157,10 @@ pwsh -File tools/sign-release.ps1 -InputApk <待签名.apk> -OutApk <输出.apk>
 ./gradlew assembleCivRelease -Dorg.gradle.jvmargs="-Xmx2048m -Datak.proguard.mapping=D:/Doubao/tmp/empty-mapping.txt"
 ```
 
-TPP 提交顺序：先在 tak.gov 插件门户用上面的 SHA-256 登记证书 / 申请白名单 →
-再把 `APRS-IS-Feed-<版本>-Feed-5.6.0-source-clean.zip` 推进 TPP 源码仓触发云编译 →
+TPP 提交顺序（当前 1.4.3）：先在 tak.gov 插件门户用上面的 SHA-256 登记证书 / 申请白名单 →
+再把 `release/1.4.3/APRS-IS-Feed-1.4.3-Feed-5.6.0-source-clean.zip` 推进 TPP 源码仓触发云编译 →
 拿回 APK 跑一次 `sign-release.ps1` 重签 → 上传 APK 走白名单审核。
+本版源码包与逐项校验见 `release/1.4.3/TPP-校验记录.txt`，发行说明见 `RELEASE-1.4.3.md`。
 
 ## 使用说明
 
@@ -253,6 +254,7 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.4.3 | **电台信道管理进插件 + 主面板信道四宫格**：移植 N76/N75（威诺与外贸 UVPro 同源）私有协议的读/写信道帧，新增独立信道管理页（GBK 中文名不再乱码、180 信道恒列表 + 只显示有数据过滤、接收/发射双频率列、预设 CTCSS/DCS 哑音、主守候/副频道/APRS 数字信道、单守/双守、删除信道、编辑与写入区折叠防误触）；发消息页战术风重设计；主面板遥测区改四宫格（主信道/APRS 信道/副信道/PTT，标题行显示电台呼号，单守时副信道格显示「单守模式」）；顶部三按钮亮边统一；主/副信道格去跳转改**长按 3 秒**切 PTT 发射侧并高亮，APRS 格无动作、单守副信道格点不动；修复首次打开副/APRS 信道格空白、点哑音弹窗闪退、单守点主信道误激活双守、切模式后主页面不马上变化（写操作 + 电台 `EVENT_HT_*` 通知转发刷新，900ms 防抖 / 1.5s 节流）。收发行为与 1.4.1 一致 |
 | 1.4.1 | **网络短信终于能到 + 关显示也报紧急**：①`buildServerFilter` 补 `g/基号*` 组消息过滤（APRS 短消息既没有位置、也不在白名单源站里，只发 `b/`+`r/` 时 aprsc 根本不推）；②删掉读循环里 `!centreValid` 那道闸（无 GPS 时整条数据流被丢光）；③`AprsFeedLineRouter.route(..., allowPositions)`——关「读取服务器数据」只停画台站，网络来的短消息、Mic-E 紧急/优先、SOS/MAYDAY 文本告警照常送达；④收信人判断容忍 `-7`/`-15` 同台站；⑤过滤器改为与上次下发全串比对，改登录呼号/显示呼号也会重下发 
 | 1.3.1 | **修复 Android 12 以下误报「需要附近设备权限」**：`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` 是 API 31 才有的运行时权限，旧代码在 API ≤ 30 上查它恒为 `DENIED`，导致 Android 9 / 10 / 11 用户蓝牙开关和定位都开了、却连不上电台。新增 `BtPerm` 按 `SDK_INT` 分档（≥31 查 `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN`；≤30 查 `BLUETOOTH` + 设备发现查 `ACCESS_FINE_LOCATION` 与系统定位开关；录音统一查 `RECORD_AUDIO`），提示文案按版本区分（API ≤ 30 不再提「附近的设备」这个不存在的开关），改造 `AprsIsManager.startTnc` / `startVoice` 与 `AprsIsDropDownReceiver.refreshBtDevices`；同日把 release 签名改为读取 `keystore.properties`（发行密钥，缺失回落 demo 密钥），新增 `tools/sign-release.ps1` 一键重签 |
 | 1.3.0 | **新增「APRS 紧急告警」**：Mic-E M7 / M6 与 SOS 文本消息（正文前 10 字符）触发；屏幕左下角红字提示层最多叠 3 条 + 地图上报警台站改**红圆白铃铛图标（42×42）**并转红呼号；点击居中并放大到 1 km；M7 / SOS 响 5 声（间隔 1 秒）+ 振动，**节流按呼号各自 3 分钟**，M6 静默；报警音走**媒体通道**，三选（内置双音 / 内置脉冲 / 系统提示音）；告警条目 **10 分钟**自动消失；LOG 红 / 橙着色；完整原文进 ATAK 消息窗口会话；SOS 无坐标时**每条**标注「（地图上次位置）」；修掉会话标题 `<unknown>` 与「只显示一条」（新消息广播改走 ATAK 进程内 `AtakBroadcast`）；面板去掉测试按钮与两个总开关，功能固定开启 |

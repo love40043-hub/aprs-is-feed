@@ -8,8 +8,10 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
+import android.text.TextWatcher;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.widget.AdapterView;
@@ -71,6 +73,8 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private static final int TC_OFF = 0xFF45534F;       // OFF 状态值
     private static final int TC_LIGHT = 0xFF7E9E6B;     // 状态灯 军绿
     private static final int TC_AMBER = 0xFFA68A4C;     // 状态灯 暗铜
+    private static final int TC_SEL_BG = 0xFF263B34;    // 发射侧选中底
+    private static final int TC_SEL_BORDER = 0xFF9BCDB3;// 发射侧选中亮边
 
     private final Context pluginContext;
     private final AprsIsManager manager;
@@ -102,6 +106,31 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     /** 信道/频率右侧那一格：从电台读回的自有 APRS 呼号（含 SSID），用来核对判色判据。 */
     private TextView radioCallView;
     private Button pttButton;
+    /** 主面板信道四宫格：主信道 / APRS 信道 / 副信道 各三行（名称、接收、发射）。 */
+    private TextView[] mainChCard;
+    private TextView[] digiChCard;
+    private TextView[] subChCard;
+    /** 主/副信道格子的容器，用于发射侧选中高亮与禁用副信道格。 */
+    private LinearLayout mainChCardView;
+    private LinearLayout subChCardView;
+    /** PTT 发射侧：0=主信道A，1=副信道B；是否双守（单守时副信道格点不动）。 */
+    private int txSide = 0;
+    private boolean dualWatchOn = false;
+    /** 长按主/副信道格满 3 秒才切发射侧，避免误触。 */
+    private static final long TX_HOLD_MS = 3000L;
+    private Runnable txHoldTask;
+    private float txHoldDownX;
+    private float txHoldDownY;
+    /** 四宫格刷新的合并/节流（电台设置变更通知 + 信道页写操作共用）。 */
+    private static final long CARD_REFRESH_THROTTLE_MS = 1500L;
+    private final android.os.Handler uiHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private long lastCardRefreshAtMs = 0L;
+    private final Runnable cardRefreshTask = () -> {
+        if (this.dropDownVisible) {
+            refreshChannelCards();
+        }
+    };
     /** The main panel's single scroll area (the whole panel scrolls together,
      * LOG included — the LOG window must follow the screen when scrolling). */
     private ScrollView panelScroll;
@@ -167,6 +196,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         manager.setChannelListener(s -> onChannelStatus(s));
         // 电台自有呼号：同样要在 radioCallView 建好之后订阅（内部有立即回放）。
         manager.setRadioCallListener(s -> onRadioCallStatus(s));
+        refreshChannelCards();
         showDropDown(panelView,
                 HALF_WIDTH, FULL_HEIGHT,
                 FULL_WIDTH, HALF_HEIGHT,
@@ -187,6 +217,69 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private EditText sendCallField;
     private EditText sendMsgField;
     private TextView sendStatusView;
+    private TextView sendCountView;
+
+    /** 独立的信道管理页（全 180 信道 + 折叠编辑 + 守候/数字/双守）。 */
+    private View channelPageView;
+    private LinearLayout channelListBox;
+    private TextView channelPageStatus;
+    private Button channelEditToggle;
+    private LinearLayout channelEditSection;
+    private Button channelWriteButton;
+    private Button channelDeleteButton;
+    private boolean channelEditExpanded;
+    private boolean channelWriteArmed;
+    private boolean channelDeleteArmed;
+    private TextView channelEditTitle;
+    private EditText channelEditName;
+    private EditText channelEditRx;
+    private EditText channelEditTx;
+    private CheckBox channelEditMute;
+    private CheckBox channelEditWide;
+    private TextView channelEditTxTone;
+    private TextView channelEditRxTone;
+    private boolean channelOnlyData;
+    private int selectedChannelId = -1;
+    private java.util.List<RadioChannelReader.ChannelInfo> channelLoaded = new ArrayList<>();
+
+    /** 标准 CTCSS 模拟亚音（Hz），用于哑音选择列表。 */
+    private static final String[] TONE_CTCSS = {
+            "67.0", "69.3", "71.9", "74.4", "77.0", "79.7", "82.5", "85.4", "88.5", "91.5",
+            "94.8", "97.4", "100.0", "103.5", "107.2", "110.9", "114.8", "118.8", "123.0",
+            "127.3", "131.8", "136.5", "141.3", "146.2", "150.0", "151.4", "156.7", "159.8",
+            "162.2", "165.5", "167.9", "171.3", "173.8", "177.3", "179.9", "183.5", "186.2",
+            "189.9", "192.8", "196.6", "199.5", "203.5", "206.5", "210.7", "218.1", "225.7",
+            "229.1", "233.6", "241.8", "250.3", "254.1"
+    };
+
+    /** 标准 DCS 数字亚音码，D 前缀与 encodeTone 的 Integer 分支对应。 */
+    private static final String[] TONE_DCS = {
+            "023", "025", "026", "031", "032", "036", "043", "047", "051", "053",
+            "054", "065", "071", "072", "073", "074", "114", "115", "116", "122",
+            "125", "131", "132", "134", "143", "145", "152", "155", "156", "162",
+            "165", "172", "174", "205", "212", "223", "225", "226", "243", "244",
+            "245", "246", "251", "252", "255", "261", "263", "265", "266", "271",
+            "274", "306", "311", "315", "325", "331", "332", "343", "346", "351",
+            "356", "364", "365", "371", "411", "412", "413", "423", "431", "432",
+            "445", "446", "452", "454", "455", "462", "464", "465", "466", "503",
+            "506", "516", "523", "526", "532", "546", "565", "606", "612", "624",
+            "627", "631", "632", "654", "662", "664", "703", "712", "723", "731",
+            "732", "734", "743", "754"
+    };
+
+    private static final String[] TONE_OPTIONS = buildToneOptions();
+
+    private static String[] buildToneOptions() {
+        java.util.List<String> out = new ArrayList<>();
+        out.add("无（关闭哑音）");
+        for (String s : TONE_CTCSS) {
+            out.add("CTCSS " + s);
+        }
+        for (String s : TONE_DCS) {
+            out.add("DCS D" + s);
+        }
+        return out.toArray(new String[0]);
+    }
 
     /** Opens the 设置 sub-panel (server/port/login/passcode/filter/range/FMO). */
     private void showSettings() {
@@ -221,7 +314,21 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 false, this);
     }
 
-    /** Builds the standalone 发消息 page: 目标呼号 + 内容 + 发送 / 打开会话. */
+    /** Opens the standalone channel-management page. */
+    private void showChannelPage() {
+        ensureChannelPanel();
+        showDropDown(channelPageView,
+                HALF_WIDTH, FULL_HEIGHT,
+                FULL_WIDTH, HALF_HEIGHT,
+                false, this);
+        loadAllChannels();
+    }
+
+    private void runOnUi(Runnable r) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(r);
+    }
+
+    /** Builds the standalone 发消息 page in matte tactical style: TARGET / MESSAGE / ROUTE. */
     private void ensureSendPanel() {
         if (sendView != null) {
             return;
@@ -229,52 +336,103 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         ScrollView scroll = new ScrollView(pluginContext);
         LinearLayout root = new LinearLayout(pluginContext);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(12), dp(16), dp(12));
+        root.setBackgroundColor(TC_BG);
+        root.setPadding(dp(14), dp(12), dp(14), dp(12));
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
 
-        TextView title = new TextView(pluginContext);
-        title.setText("发消息（APRS 短消息）");
-        title.setTextColor(0xFF00BCD4);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        root.addView(title, matchWrap());
-
-        TextView sub = new TextView(pluginContext);
-        sub.setText("不经过 ATAK 会话，直接组一条 APRS 短消息发出：电台连着就走电台，"
-                + "APRS-IS 连着时同一条也上网。");
-        sub.setTextColor(LABEL_COLOR);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        sub.setPadding(0, dp(2), 0, dp(10));
-        root.addView(sub, matchWrap());
-
-        Button back = new Button(pluginContext);
-        back.setText("返回主面板");
-        back.setTextColor(Color.WHITE);
-        back.setBackgroundColor(0xFF455A64);
+        // ---- Header: diamond + title + back ----
+        LinearLayout header = new LinearLayout(pluginContext);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(TC_PANEL);
+        header.setPadding(dp(10), dp(10), dp(10), dp(10));
+        View diamond = new View(pluginContext);
+        diamond.setBackgroundColor(TC_ACCENT);
+        diamond.setRotation(45f);
+        header.addView(diamond, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        TextView hTitle = new TextView(pluginContext);
+        hTitle.setText("发消息");
+        hTitle.setTextColor(0xFFB8CFC7);
+        hTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        hTitle.setTypeface(Typeface.MONOSPACE);
+        hTitle.setPadding(dp(8), 0, 0, 0);
+        header.addView(hTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button back = tacticalButton("‹ 返回", false);
+        back.setPadding(dp(10), dp(5), dp(10), dp(5));
         back.setOnClickListener(v -> showMainPanel());
-        root.addView(back, matchWrap());
+        header.addView(back, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(header, matchWrap());
+        View accentLine = new View(pluginContext);
+        accentLine.setBackgroundColor(TC_ACCENT);
+        root.addView(accentLine, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(2)));
 
-        root.addView(buildLabel("目标呼号（带 SSID，如 N0ABC-1 / N0ABC-9）"), matchWrap());
+        root.addView(tacticalHint("不经过 ATAK 会话，直接组一条 APRS 短消息发出："
+                + "电台连着走电台，APRS-IS 连着同一条也上网。"), matchWrap());
+
+        // ---- TARGET ----
+        root.addView(tacticalGroup("目标", "TARGET"), matchWrap());
+        LinearLayout targetBox = tacticalBox();
+        TextView callLabel = new TextView(pluginContext);
+        callLabel.setText("呼号（带 SSID）");
+        callLabel.setTextColor(TC_DIM);
+        callLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        callLabel.setPadding(dp(10), dp(8), dp(10), dp(2));
+        targetBox.addView(callLabel, matchWrap());
         sendCallField = new EditText(pluginContext);
-        sendCallField.setTextColor(EDIT_TEXT_COLOR);
-        sendCallField.setHint("目标呼号，如 N0ABC-1");
-        sendCallField.setHintTextColor(0xFF78909C);
+        styleTacticalEdit(sendCallField);
+        sendCallField.setHint("如 N0ABC-1 / N0ABC-9");
         sendCallField.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
-        sendCallField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        root.addView(sendCallField, matchWrap());
+        sendCallField.setTypeface(Typeface.MONOSPACE);
+        targetBox.addView(sendCallField, matchWrap());
+        targetBox.addView(tacticalHint("留空时只发本机身份可识别的目标"), matchWrap());
+        root.addView(targetBox, matchWrap());
 
-        root.addView(buildLabel("消息内容（≤60 字符）"), matchWrap());
+        // ---- MESSAGE ----
+        LinearLayout.LayoutParams groupLp = matchWrap();
+        groupLp.topMargin = dp(10);
+        root.addView(tacticalGroup("内容", "MESSAGE"), groupLp);
+        LinearLayout msgBox = tacticalBox();
         sendMsgField = new EditText(pluginContext);
-        sendMsgField.setTextColor(EDIT_TEXT_COLOR);
+        styleTacticalEdit(sendMsgField);
         sendMsgField.setHint("消息内容（≤60 字符）");
-        sendMsgField.setHintTextColor(0xFF78909C);
-        sendMsgField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        root.addView(sendMsgField, matchWrap());
+        sendMsgField.setTypeface(Typeface.MONOSPACE);
+        sendMsgField.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        sendMsgField.setMinLines(3);
+        sendMsgField.setGravity(Gravity.TOP);
+        msgBox.addView(sendMsgField, matchWrap());
+        sendCountView = new TextView(pluginContext);
+        sendCountView.setText("0 / 60");
+        sendCountView.setTextColor(TC_HINT);
+        sendCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        sendCountView.setTypeface(Typeface.MONOSPACE);
+        sendCountView.setGravity(Gravity.END);
+        sendCountView.setPadding(dp(8), dp(4), dp(8), dp(6));
+        msgBox.addView(sendCountView, matchWrap());
+        sendMsgField.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                if (sendCountView != null) {
+                    sendCountView.setText(s.length() + " / 60");
+                    sendCountView.setTextColor(s.length() > 60 ? TC_AMBER : TC_HINT);
+                }
+            }
+            public void afterTextChanged(Editable s) {}
+        });
+        root.addView(msgBox, matchWrap());
 
-        Button sendBtn = new Button(pluginContext);
-        sendBtn.setText("发送 APRS 短消息");
-        sendBtn.setTextColor(Color.WHITE);
-        sendBtn.setBackgroundColor(0xFF00796B);
+        // ---- Actions ----
+        Button sendBtn = tacticalButton("发送 APRS 短消息", true);
+        LinearLayout.LayoutParams sendLp = matchWrap();
+        sendLp.topMargin = dp(10);
+        root.addView(sendBtn, sendLp);
         sendBtn.setOnClickListener(v -> {
             if (manager == null) {
                 return;
@@ -287,12 +445,10 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             }
             sendMsgField.setText("");
         });
-        root.addView(sendBtn, matchWrap());
-
-        Button openChatBtn = new Button(pluginContext);
-        openChatBtn.setText("打开与目标呼号的会话");
-        openChatBtn.setTextColor(Color.WHITE);
-        openChatBtn.setBackgroundColor(0xFF00695C);
+        Button openChatBtn = tacticalButton("打开与目标呼号的会话", false);
+        LinearLayout.LayoutParams chatLp = matchWrap();
+        chatLp.topMargin = dp(6);
+        root.addView(openChatBtn, chatLp);
         openChatBtn.setOnClickListener(v -> {
             if (manager == null) {
                 return;
@@ -300,27 +456,697 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             manager.openStationChat(sendCallField.getText().toString().trim());
             showMainPanel();
         });
-        root.addView(openChatBtn, matchWrap());
 
         sendStatusView = new TextView(pluginContext);
-        sendStatusView.setTextColor(0xFF80CBC4);
-        sendStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        sendStatusView.setPadding(0, dp(6), 0, dp(4));
+        sendStatusView.setTextColor(TC_SOFT);
+        sendStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        sendStatusView.setTypeface(Typeface.MONOSPACE);
+        sendStatusView.setPadding(0, dp(8), 0, dp(2));
         sendStatusView.setText("发送结果：主面板 LOG 里看「离线 ↓ / 网络 ↑」两行");
         root.addView(sendStatusView, matchWrap());
 
-        TextView hint = new TextView(pluginContext);
-        hint.setText("台站联系人点得开时，直接在会话里打字就行——这里只是联系人点不开、"
-                + "或者要临时给陌生呼号发一句时的入口。");
-        hint.setTextColor(0xFF78909C);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        hint.setPadding(0, dp(2), 0, dp(10));
-        root.addView(hint, matchWrap());
+        // ---- ROUTE ----
+        LinearLayout.LayoutParams routeGroupLp = matchWrap();
+        routeGroupLp.topMargin = dp(10);
+        root.addView(tacticalGroup("路径", "ROUTE"), routeGroupLp);
+        LinearLayout routeBox = tacticalBox();
+        TextView offline = new TextView(pluginContext);
+        offline.setText("电台已连接");
+        offline.setTextColor(TC_AMBER);
+        offline.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        offline.setTypeface(Typeface.MONOSPACE);
+        routeBox.addView(tacticalKVRow("离线 ↓", offline), matchWrap());
+        TextView online = new TextView(pluginContext);
+        online.setText("APRS-IS 在线");
+        online.setTextColor(TC_LIGHT);
+        online.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        online.setTypeface(Typeface.MONOSPACE);
+        routeBox.addView(tacticalKVRow("网络 ↑", online), matchWrap());
+        root.addView(routeBox, matchWrap());
 
+        root.addView(tacticalHint("台站联系人点得开时，直接在会话里打字即可；"
+                + "这里用于联系人点不开或临时给陌生呼号发一句。"), matchWrap());
+
+        sendView = scroll;
+    }
+
+    // ---------------------------------------------------------------------
+    // 信道管理页（独立下拉页；6 组 × 30 = 180 信道，GBK 中文名）
+    // ---------------------------------------------------------------------
+
+    private void ensureChannelPanel() {
+        if (channelPageView != null) {
+            return;
+        }
+        ScrollView scroll = new ScrollView(pluginContext);
+        LinearLayout root = new LinearLayout(pluginContext);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(TC_BG);
+        root.setPadding(dp(14), dp(12), dp(14), dp(12));
         scroll.addView(root, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
-        sendView = scroll;
+
+        LinearLayout header = new LinearLayout(pluginContext);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(TC_PANEL);
+        header.setPadding(dp(10), dp(10), dp(10), dp(10));
+        View diamond = new View(pluginContext);
+        diamond.setBackgroundColor(TC_ACCENT);
+        diamond.setRotation(45f);
+        header.addView(diamond, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        TextView hTitle = new TextView(pluginContext);
+        hTitle.setText("信道管理");
+        hTitle.setTextColor(0xFFB8CFC7);
+        hTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        hTitle.setTypeface(Typeface.MONOSPACE);
+        hTitle.setPadding(dp(8), 0, 0, 0);
+        header.addView(hTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button back = tacticalButton("‹ 返回", false);
+        back.setPadding(dp(10), dp(5), dp(10), dp(5));
+        back.setOnClickListener(v -> showMainPanel());
+        header.addView(back, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(header, matchWrap());
+        View accentLine = new View(pluginContext);
+        accentLine.setBackgroundColor(TC_ACCENT);
+        root.addView(accentLine, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(2)));
+
+        channelPageStatus = new TextView(pluginContext);
+        channelPageStatus.setTextColor(TC_SOFT);
+        channelPageStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        channelPageStatus.setTypeface(Typeface.MONOSPACE);
+        channelPageStatus.setPadding(0, dp(8), 0, dp(4));
+        channelPageStatus.setText("电台未连接");
+        root.addView(channelPageStatus, matchWrap());
+
+        CheckBox onlyDataCb = new CheckBox(pluginContext);
+        styleTacticalCheck(onlyDataCb);
+        onlyDataCb.setText("只显示有数据的信道");
+        LinearLayout onlyDataRow = new LinearLayout(pluginContext);
+        onlyDataRow.setOrientation(LinearLayout.HORIZONTAL);
+        onlyDataRow.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        onlyDataRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+        onlyDataRow.addView(onlyDataCb, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams onlyDataLp = matchWrap();
+        onlyDataLp.topMargin = dp(4);
+        root.addView(onlyDataRow, onlyDataLp);
+        onlyDataCb.setOnCheckedChangeListener((btn, checked) -> {
+            channelOnlyData = checked;
+            renderChannelList();
+            updateChannelCountStatus();
+        });
+
+        root.addView(tacticalGroup("信道列表", "CHANNELS · 1–180"), matchWrap());
+        LinearLayout listOuter = tacticalBox();
+        channelListBox = new LinearLayout(pluginContext);
+        channelListBox.setOrientation(LinearLayout.VERTICAL);
+        listOuter.addView(channelListBox, matchWrap());
+        root.addView(listOuter, matchWrap());
+        root.addView(tacticalHint("不勾选显示全 180 行，勾选只列有数据的；点击行选中，"
+                + "名称按 GBK 解码，空白行也可选中后写入。"), matchWrap());
+
+        LinearLayout quick = new LinearLayout(pluginContext);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        quick.setPadding(0, dp(8), 0, 0);
+        Button watchBtn = tacticalButton("主守候", false);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        wlp.rightMargin = dp(3);
+        quick.addView(watchBtn, wlp);
+        Button subBtn = tacticalButton("副频道", false);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        slp.leftMargin = dp(3);
+        slp.rightMargin = dp(3);
+        quick.addView(subBtn, slp);
+        Button digitalBtn = tacticalButton("APRS 信道", false);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        dlp.leftMargin = dp(3);
+        quick.addView(digitalBtn, dlp);
+        root.addView(quick, matchWrap());
+        root.addView(tacticalHint("主守候=VFO-A，副频道=VFO-B（需开启双守才生效）；"
+                + "APRS 信道按组内 1..30 编号写入。"), matchWrap());
+        watchBtn.setOnClickListener(v -> channelAction(() -> {
+            RadioChannelReader r = reader();
+            if (r == null || selectedChannelId < 0) {
+                return "请先选中一个信道";
+            }
+            return r.setWatchChannel(selectedChannelId).message;
+        }));
+        subBtn.setOnClickListener(v -> channelAction(() -> {
+            RadioChannelReader r = reader();
+            if (r == null || selectedChannelId < 0) {
+                return "请先选中一个信道";
+            }
+            return r.setSubWatchChannel(selectedChannelId).message;
+        }));
+        digitalBtn.setOnClickListener(v -> channelAction(() -> {
+            RadioChannelReader r = reader();
+            if (r == null || selectedChannelId < 0) {
+                return "请先选中一个信道";
+            }
+            return r.setDigitalChannel(selectedChannelId).message;
+        }));
+
+        CheckBox dualCb = new CheckBox(pluginContext);
+        styleTacticalCheck(dualCb);
+        dualCb.setText("双守（关闭为单守）");
+        LinearLayout dualRow = new LinearLayout(pluginContext);
+        dualRow.setOrientation(LinearLayout.HORIZONTAL);
+        dualRow.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        dualRow.setPadding(dp(10), dp(8), dp(10), dp(8));
+        dualRow.addView(dualCb, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams dualLp = matchWrap();
+        dualLp.topMargin = dp(6);
+        root.addView(dualRow, dualLp);
+        dualCb.setOnCheckedChangeListener((btn, checked) -> channelAction(() -> {
+            RadioChannelReader r = reader();
+            return r == null ? "电台未连接" : r.setDualWatch(checked).message;
+        }));
+
+        // 折叠开关：编辑区与写入按钮默认隐藏，避免误触
+        channelEditToggle = tacticalButton("▸ 编辑选中信道 · 点击展开", false);
+        LinearLayout.LayoutParams toggleLp = matchWrap();
+        toggleLp.topMargin = dp(12);
+        root.addView(channelEditToggle, toggleLp);
+        root.addView(tacticalHint("编辑框与写入电台按钮默认隐藏，展开后才可操作。"), matchWrap());
+
+        channelEditSection = new LinearLayout(pluginContext);
+        channelEditSection.setOrientation(LinearLayout.VERTICAL);
+        channelEditSection.setVisibility(View.GONE);
+        root.addView(channelEditSection, matchWrap());
+
+        LinearLayout.LayoutParams editGroupLp = matchWrap();
+        editGroupLp.topMargin = dp(10);
+        channelEditSection.addView(tacticalGroup("编辑选中信道", "EDIT"), editGroupLp);
+        channelEditTitle = new TextView(pluginContext);
+        channelEditTitle.setTextColor(TC_AMBER);
+        channelEditTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        channelEditTitle.setTypeface(Typeface.MONOSPACE);
+        channelEditTitle.setPadding(0, dp(6), 0, dp(4));
+        channelEditTitle.setText("未选中信道");
+        channelEditSection.addView(channelEditTitle, matchWrap());
+
+        LinearLayout editBox = tacticalBox();
+        channelEditName = new EditText(pluginContext);
+        styleTacticalEdit(channelEditName);
+        channelEditName.setHint("信道名称（GBK，最多 10 字节）");
+        editBox.addView(tacticalEditRow("名称", "NAME", channelEditName), matchWrap());
+        channelEditRx = new EditText(pluginContext);
+        styleTacticalEdit(channelEditRx);
+        channelEditRx.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        channelEditRx.setHint("如 439.00000");
+        editBox.addView(tacticalEditRow("接收频率 MHz", "RX", channelEditRx), matchWrap());
+        channelEditTx = new EditText(pluginContext);
+        styleTacticalEdit(channelEditTx);
+        channelEditTx.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        channelEditTx.setHint("如 439.00000");
+        editBox.addView(tacticalEditRow("发射频率 MHz", "TX", channelEditTx), matchWrap());
+        channelEditTxTone = tonePickerView();
+        channelEditTxTone.setOnClickListener(v ->
+                pickTone(channelEditTxTone, "发射哑音 TX TONE"));
+        editBox.addView(tacticalEditRow("发射哑音", "TX TONE", channelEditTxTone), matchWrap());
+        channelEditRxTone = tonePickerView();
+        channelEditRxTone.setOnClickListener(v ->
+                pickTone(channelEditRxTone, "接收哑音 RX TONE"));
+        editBox.addView(tacticalEditRow("接收哑音", "RX TONE", channelEditRxTone), matchWrap());
+        channelEditMute = tacticalCheck("静音", "MUTE", false, null);
+        channelEditWide = tacticalCheck("宽带", "WIDE", false, null);
+        addTacticalCheck(editBox, channelEditMute);
+        addTacticalCheck(editBox, channelEditWide);
+        channelEditSection.addView(editBox, matchWrap());
+        channelEditSection.addView(tacticalHint(
+                "哑音点击选择内置标准 CTCSS / DCS，选「无」即关闭；"
+                        + "写入与删除都会改动电台存储，请确认后再提交。"), matchWrap());
+
+        channelWriteButton = tacticalButton("写入电台（回读校验）", true);
+        LinearLayout.LayoutParams writeLp = matchWrap();
+        writeLp.topMargin = dp(8);
+        channelEditSection.addView(channelWriteButton, writeLp);
+        channelWriteButton.setOnClickListener(v -> onWriteButtonPressed());
+
+        channelDeleteButton = tacticalButton("删除信道数据", false);
+        channelDeleteButton.setTextColor(TC_AMBER);
+        LinearLayout.LayoutParams deleteLp = matchWrap();
+        deleteLp.topMargin = dp(5);
+        channelEditSection.addView(channelDeleteButton, deleteLp);
+        channelDeleteButton.setOnClickListener(v -> onDeleteButtonPressed());
+        channelEditToggle.setOnClickListener(v -> toggleEditSection());
+
+        channelPageView = scroll;
+    }
+
+    /** 编辑区默认收起；收起时同时复位写入按钮的二次确认状态。 */
+    private void toggleEditSection() {
+        channelEditExpanded = !channelEditExpanded;
+        if (channelEditSection != null) {
+            channelEditSection.setVisibility(
+                    channelEditExpanded ? View.VISIBLE : View.GONE);
+        }
+        if (channelEditToggle != null) {
+            channelEditToggle.setText(channelEditExpanded
+                    ? "▾ 收起编辑区" : "▸ 编辑选中信道 · 点击展开");
+        }
+        if (!channelEditExpanded) {
+            resetWriteButton();
+            resetDeleteButton();
+        }
+    }
+
+    /** 写入按钮二次确认：第一次只是解锁，3 秒内再点才真正写电台。 */
+    private void onWriteButtonPressed() {
+        if (selectedChannelId < 0) {
+            toast("请先选中一个信道");
+            return;
+        }
+        if (!channelWriteArmed) {
+            channelWriteArmed = true;
+            channelWriteButton.setText("确认写入 CH"
+                    + (selectedChannelId + 1) + "？再点一次");
+            toast("再点一次确认写入（3 秒后复位）");
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed(this::resetWriteButton, 3000);
+            return;
+        }
+        resetWriteButton();
+        onWriteChannelClicked();
+    }
+
+    private void resetWriteButton() {
+        channelWriteArmed = false;
+        if (channelWriteButton != null) {
+            channelWriteButton.setText("写入电台（回读校验）");
+        }
+    }
+
+    /** 删除按钮二次确认，与写入一致：3 秒内再点才真正清空信道。 */
+    private void onDeleteButtonPressed() {
+        if (selectedChannelId < 0) {
+            toast("请先选中一个信道");
+            return;
+        }
+        if (!channelDeleteArmed) {
+            channelDeleteArmed = true;
+            channelDeleteButton.setText("确认删除 CH"
+                    + (selectedChannelId + 1) + " 数据？再点一次");
+            toast("再点一次确认删除（3 秒后复位）");
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .postDelayed(this::resetDeleteButton, 3000);
+            return;
+        }
+        resetDeleteButton();
+        onDeleteChannelClicked();
+    }
+
+    private void resetDeleteButton() {
+        channelDeleteArmed = false;
+        if (channelDeleteButton != null) {
+            channelDeleteButton.setText("删除信道数据");
+        }
+    }
+
+    private RadioChannelReader reader() {
+        return manager == null ? null : manager.getChannelReader();
+    }
+
+    /** 后台一次性读取全部 180 个信道，完成后回主线程渲染整个列表。 */
+    private void loadAllChannels() {
+        setChannelPageStatus("正在扫描全部 180 个信道…");
+        new Thread(() -> {
+            RadioChannelReader r = reader();
+            java.util.List<RadioChannelReader.ChannelInfo> data = (r == null)
+                    ? new ArrayList<>() : r.readAllChannels();
+            runOnUi(() -> {
+                channelLoaded = data;
+                renderChannelList();
+                if (r == null) {
+                    setChannelPageStatus("电台未连接，无法显示信道");
+                } else {
+                    updateChannelCountStatus();
+                }
+            });
+        }, "aprsfeed-channel-read").start();
+    }
+
+    private void setChannelPageStatus(String s) {
+        if (channelPageStatus != null) {
+            channelPageStatus.setText(s);
+        }
+    }
+
+    private void renderChannelList() {
+        if (channelListBox == null) {
+            return;
+        }
+        channelListBox.removeAllViews();
+        LinearLayout head = new LinearLayout(pluginContext);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setPadding(dp(8), dp(6), dp(8), dp(6));
+        head.setBackgroundColor(TC_PANEL);
+        // 五列按权重铺满整行：固定 dp 在宽面板（横屏 FULL_WIDTH）右侧会空一大块。
+        // 名称仍最宽，接收/发送列加宽并右对齐，模式列居中；minWidth 保证窄面板下不被压扁。
+        String[] cols = {"#", "名称", "接收", "发送", "模式"};
+        float[] weights = {0.7f, 2.6f, 2.1f, 2.1f, 1.1f};
+        int[] minWidths = {26, 50, 62, 62, 30};
+        int[] grav = {Gravity.LEFT, Gravity.LEFT, Gravity.RIGHT, Gravity.RIGHT, Gravity.CENTER};
+        for (int i = 0; i < cols.length; i++) {
+            TextView t = new TextView(pluginContext);
+            t.setText(cols[i]);
+            t.setTextColor(TC_HINT);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setGravity(grav[i] | Gravity.CENTER_VERTICAL);
+            t.setMinWidth(dp(minWidths[i]));
+            head.addView(t, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, weights[i]));
+        }
+        channelListBox.addView(head, matchWrap());
+
+        int shown = 0;
+        for (RadioChannelReader.ChannelInfo info : channelLoaded) {
+            final RadioChannelReader.ChannelInfo ci = info;
+            if (channelOnlyData && !channelHasData(ci)) {
+                continue;
+            }
+            shown++;
+            LinearLayout row = new LinearLayout(pluginContext);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(dp(8), dp(7), dp(8), dp(7));
+            row.setBackground(tacticalRect(
+                    ci.channelId == selectedChannelId ? TC_PANEL : TC_FIELD,
+                    ci.channelId == selectedChannelId ? TC_ACCENT : TC_BORDER));
+            boolean hasFreq = ci.rxFreqMHz > 0 || ci.txFreqMHz > 0;
+            String[] vals = {
+                    String.valueOf(ci.channelId + 1),
+                    (ci.name == null || ci.name.isEmpty()) ? "—" : ci.name,
+                    ci.rxFreqMHz > 0
+                            ? String.format(java.util.Locale.US, "%.5f", ci.rxFreqMHz) : "—",
+                    ci.txFreqMHz > 0
+                            ? String.format(java.util.Locale.US, "%.5f", ci.txFreqMHz) : "—",
+                    hasFreq ? "模拟" : "空"
+            };
+            int[] color = {TC_DIM, TC_TEXT, TC_SOFT, TC_SOFT, TC_HINT};
+            for (int i = 0; i < vals.length; i++) {
+                TextView t = new TextView(pluginContext);
+                t.setText(vals[i]);
+                t.setTextColor(color[i]);
+                t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                t.setTypeface(Typeface.MONOSPACE);
+                t.setSingleLine(true);
+                t.setGravity(grav[i] | Gravity.CENTER_VERTICAL);
+                t.setMinWidth(dp(minWidths[i]));
+                row.addView(t, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, weights[i]));
+            }
+            row.setOnClickListener(v -> {
+                selectedChannelId = ci.channelId;
+                channelEditTitle.setText("CH" + (ci.channelId + 1));
+                channelEditName.setText(ci.name == null ? "" : ci.name);
+                channelEditRx.setText(ci.rxFreqMHz > 0
+                        ? String.format(java.util.Locale.US, "%.5f", ci.rxFreqMHz) : "");
+                channelEditTx.setText(ci.txFreqMHz > 0
+                        ? String.format(java.util.Locale.US, "%.5f", ci.txFreqMHz) : "");
+                setToneValue(channelEditTxTone, formatToneRaw(ci.txToneRaw));
+                setToneValue(channelEditRxTone, formatToneRaw(ci.rxToneRaw));
+                renderChannelList();
+            });
+            channelListBox.addView(row, matchWrap());
+        }
+        if (shown == 0) {
+            TextView empty = new TextView(pluginContext);
+            empty.setText(channelOnlyData ? "（没有有数据的信道）" : "（无数据）");
+            empty.setTextColor(TC_HINT);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            empty.setPadding(dp(8), dp(10), dp(8), dp(10));
+            channelListBox.addView(empty, matchWrap());
+        }
+    }
+
+    private static boolean channelHasData(RadioChannelReader.ChannelInfo ci) {
+        return ci.rxFreqMHz > 0 || ci.txFreqMHz > 0
+                || (ci.name != null && !ci.name.isEmpty());
+    }
+
+    /** 过滤开关切换 / 读取完成后刷新状态行口径。 */
+    private void updateChannelCountStatus() {
+        if (channelPageStatus == null || reader() == null) {
+            return;
+        }
+        int programmed = 0;
+        for (RadioChannelReader.ChannelInfo ci : channelLoaded) {
+            if (channelHasData(ci)) {
+                programmed++;
+            }
+        }
+        setChannelPageStatus(channelOnlyData
+                ? "只显示有数据 " + programmed + " 个"
+                : "列表 " + channelLoaded.size() + " 行 · 有数据 " + programmed + " 个");
+    }
+
+    /** 哑音选择控件：点击弹预设列表，tag 存纯值（88.5 / D023 / 空）。 */
+    private TextView tonePickerView() {
+        TextView t = new TextView(pluginContext);
+        t.setTextColor(TC_SOFT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setPadding(dp(10), dp(9), dp(10), dp(9));
+        t.setBackground(tacticalRect(TC_PANEL, TC_BORDER));
+        setToneValue(t, "");
+        return t;
+    }
+
+    /**
+     * 哑音选择弹窗。必须用 MapView 的 UI context（ATAK Activity），不能用插件
+     * context：后者没有窗口 token，弹 AlertDialog 会抛 BadTokenException 直接带崩
+     * ATAK。这里再包一层兜底，任何窗口/主题异常都降级为页面内列表，绝不闪退。
+     */
+    private void pickTone(TextView target, String title) {
+        Context ui = getMapView() != null ? getMapView().getContext() : pluginContext;
+        try {
+            new android.app.AlertDialog.Builder(ui)
+                    .setTitle(title + " · 点击选择")
+                    .setItems(TONE_OPTIONS, (d, which) -> applyToneOption(target, which))
+                    .show();
+        } catch (Throwable t) {
+            toast("弹窗不可用，已改用页面内列表选择");
+            showToneListInline(target);
+        }
+    }
+
+    private void applyToneOption(TextView target, int which) {
+        String opt = TONE_OPTIONS[which];
+        String val = which == 0 ? ""
+                : opt.startsWith("CTCSS ") ? opt.substring(6) : opt.substring(4);
+        setToneValue(target, val);
+    }
+
+    /** 弹窗不可用时的降级：在编辑区内展开一个可滚动的预设列表，选完自动收起。 */
+    private void showToneListInline(TextView target) {
+        if (channelEditSection == null) {
+            return;
+        }
+        View old = channelEditSection.findViewWithTag("tone-inline");
+        if (old != null) {
+            channelEditSection.removeView(old);
+        }
+        ScrollView sv = new ScrollView(pluginContext);
+        sv.setTag("tone-inline");
+        LinearLayout box = new LinearLayout(pluginContext);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(tacticalRect(TC_PANEL, TC_BORDER));
+        for (int i = 0; i < TONE_OPTIONS.length; i++) {
+            final int idx = i;
+            TextView t = new TextView(pluginContext);
+            t.setText(TONE_OPTIONS[i]);
+            t.setTextColor(idx == 0 ? TC_SOFT : TC_TEXT);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            t.setTypeface(Typeface.MONOSPACE);
+            t.setPadding(dp(10), dp(9), dp(10), dp(9));
+            t.setOnClickListener(v -> {
+                applyToneOption(target, idx);
+                channelEditSection.removeView(sv);
+            });
+            box.addView(t, matchWrap());
+        }
+        sv.addView(box, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams lp = matchWrap();
+        lp.height = dp(220);
+        lp.topMargin = dp(5);
+        channelEditSection.addView(sv, lp);
+    }
+
+    private static void setToneValue(TextView v, String value) {
+        String val = value == null ? "" : value;
+        v.setTag(val);
+        if (val.isEmpty()) {
+            v.setText("无 / 点击选择");
+        } else if (val.startsWith("D")) {
+            v.setText("DCS " + val);
+        } else {
+            v.setText("CTCSS " + val);
+        }
+    }
+
+    private static Object toneFromView(TextView v) {
+        Object tag = v.getTag();
+        return parseToneEdit(tag == null ? "" : tag.toString());
+    }
+
+    /** 16bit 哑音原值 → 输入显示：CTCSS 用小数，DCS 用 D 前缀，0 为留空。 */
+    private static String formatToneRaw(int raw) {
+        if (raw <= 0) {
+            return "";
+        }
+        if (raw >= 1000) {
+            return String.format(java.util.Locale.US, "%.1f", raw / 100.0);
+        }
+        return String.format(java.util.Locale.US, "D%03d", raw);
+    }
+
+    /** 输入 → ChannelSpec 的 tone 对象：小数=CTCSS，Dnnn=DCS，空=无哑音。 */
+    private static Object parseToneEdit(String text) {
+        String g = text == null ? "" : text.trim();
+        if (g.isEmpty() || "无".equals(g) || "none".equalsIgnoreCase(g)) {
+            return null;
+        }
+        if (g.startsWith("D") || g.startsWith("d")) {
+            String digits = g.substring(1).replaceAll("[^0-9]", "");
+            if (digits.isEmpty()) {
+                return null;
+            }
+            try {
+                return Integer.parseInt(digits);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        try {
+            return Double.parseDouble(g.replaceAll("[^0-9.]", ""));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void onWriteChannelClicked() {
+        if (selectedChannelId < 0) {
+            toast("请先选中一个信道");
+            return;
+        }
+        final int id = selectedChannelId;
+        final String name = channelEditName.getText().toString();
+        double rx;
+        double tx;
+        try {
+            rx = Double.parseDouble(channelEditRx.getText().toString().trim());
+            tx = Double.parseDouble(channelEditTx.getText().toString().trim());
+        } catch (Exception e) {
+            toast("频率格式不对");
+            return;
+        }
+        final double rxF = rx;
+        final double txF = tx;
+        final boolean muted = channelEditMute.isChecked();
+        final boolean wide = channelEditWide.isChecked();
+        final Object txTone = toneFromView(channelEditTxTone);
+        final Object rxTone = toneFromView(channelEditRxTone);
+        final int txToneRaw = RadioChannelReader.toneToRaw(txTone);
+        final int rxToneRaw = RadioChannelReader.toneToRaw(rxTone);
+        channelAction(() -> {
+            RadioChannelReader r = reader();
+            if (r == null) {
+                return "电台未连接";
+            }
+            RadioChannelReader.ChannelSpec spec = new RadioChannelReader.ChannelSpec(
+                    name, rxF, txF, txTone, rxTone, false, muted,
+                    RadioChannelReader.TX_POWER_HIGH, wide);
+            RadioChannelReader.WriteResult res = r.writeChannel(id, spec);
+            if (res.ok) {
+                runOnUi(() -> {
+                    for (int k = 0; k < channelLoaded.size(); k++) {
+                        if (channelLoaded.get(k).channelId == id) {
+                            channelLoaded.set(k,
+                                    new RadioChannelReader.ChannelInfo(
+                                            id, name, rxF, txF, txToneRaw, rxToneRaw));
+                            break;
+                        }
+                    }
+                    renderChannelList();
+                    updateChannelCountStatus();
+                });
+                return res.message;
+            }
+            return "✖ " + res.message;
+        });
+    }
+
+    /** 删除选中信道的数据（写空帧），二次确认后执行，成功后把该行置为空行。 */
+    private void onDeleteChannelClicked() {
+        if (selectedChannelId < 0) {
+            return;
+        }
+        final int id = selectedChannelId;
+        channelAction(() -> {
+            RadioChannelReader r = reader();
+            if (r == null) {
+                return "电台未连接";
+            }
+            RadioChannelReader.WriteResult res = r.clearChannel(id);
+            if (res.ok) {
+                runOnUi(() -> {
+                    for (int k = 0; k < channelLoaded.size(); k++) {
+                        if (channelLoaded.get(k).channelId == id) {
+                            channelLoaded.set(k,
+                                    new RadioChannelReader.ChannelInfo(id, "", 0, 0));
+                            break;
+                        }
+                    }
+                    channelEditName.setText("");
+                    channelEditRx.setText("");
+                    channelEditTx.setText("");
+                    setToneValue(channelEditTxTone, "");
+                    setToneValue(channelEditRxTone, "");
+                    renderChannelList();
+                    updateChannelCountStatus();
+                });
+                return res.message;
+            }
+            return "✖ " + res.message;
+        });
+    }
+
+    /** 后台执行一次电台写操作并把结果回显到状态行。 */
+    private void channelAction(java.util.concurrent.Callable<String> task) {
+        new Thread(() -> {
+            String msg;
+            try {
+                msg = task.call();
+            } catch (Exception e) {
+                msg = "操作失败：" + e.getMessage();
+            }
+            if (msg == null) {
+                msg = "操作完成";
+            }
+            final String out = msg;
+            runOnUi(() -> {
+                setChannelPageStatus(out);
+                toast(out);
+                // 写操作完成后主动刷新主页面四宫格：单/双守、守候信道、APRS 信道
+                // 都是设置帧的一部分，不刷就得退出重进才看得到变化。
+                scheduleCardRefresh(700L);
+            });
+        }, "aprsfeed-channel-write").start();
     }
 
     /** Builds the 设置 sub-panel: four tactical tabs, matte dark palette. */
@@ -801,7 +1627,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         body.addView(header, matchWrap());
 
-        // ---- Entry buttons: 发消息 / 设置 ----
+        // ---- Entry buttons: 发消息 / 信道 / 设置 ----
         LinearLayout entryRow = new LinearLayout(pluginContext);
         entryRow.setOrientation(LinearLayout.HORIZONTAL);
         entryRow.setPadding(0, dp(12), 0, 0);
@@ -809,13 +1635,20 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         sendButton.setOnClickListener(v -> showSendPage());
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        slp.rightMargin = dp(5);
+        slp.rightMargin = dp(3);
         entryRow.addView(sendButton, slp);
-        Button settingsButton = tacticalButton("设置", false);
+        Button channelButton = tacticalButton("信道", true);
+        channelButton.setOnClickListener(v -> showChannelPage());
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        clp2.leftMargin = dp(3);
+        clp2.rightMargin = dp(3);
+        entryRow.addView(channelButton, clp2);
+        Button settingsButton = tacticalButton("设置", true);
         settingsButton.setOnClickListener(v -> showSettings());
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        glp.leftMargin = dp(5);
+        glp.leftMargin = dp(3);
         entryRow.addView(settingsButton, glp);
         body.addView(entryRow, matchWrap());
 
@@ -867,65 +1700,90 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             toast("APRS-IS 台站已清空，重新接收中");
         });
 
-        // ---- TELEMETRY: channel + self callsign ----
-        body.addView(tacticalGroup("遥测", "TELEMETRY"), matchWrap());
-        LinearLayout teleRow = new LinearLayout(pluginContext);
-        teleRow.setOrientation(LinearLayout.HORIZONTAL);
-        teleRow.setPadding(0, dp(6), 0, 0);
-        LinearLayout chCard = new LinearLayout(pluginContext);
-        chCard.setOrientation(LinearLayout.VERTICAL);
-        chCard.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
-        chCard.setPadding(dp(10), dp(8), dp(8), dp(8));
-        TextView chLbl = new TextView(pluginContext);
-        chLbl.setText("信道 CHANNEL");
-        chLbl.setTextColor(TC_HINT);
-        chLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        chCard.addView(chLbl, matchWrap());
-        channelView = new TextView(pluginContext);
-        channelView.setTextColor(TC_AMBER);
-        channelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        channelView.setTypeface(Typeface.MONOSPACE);
-        channelView.setPadding(0, dp(4), 0, 0);
-        channelView.setText("-- / -- MHz");
-        chCard.addView(channelView, matchWrap());
-        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        chlp.rightMargin = dp(4);
-        teleRow.addView(chCard, chlp);
-        LinearLayout callCard = new LinearLayout(pluginContext);
-        callCard.setOrientation(LinearLayout.VERTICAL);
-        callCard.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
-        callCard.setPadding(dp(8), dp(8), dp(10), dp(8));
-        TextView callLbl = new TextView(pluginContext);
-        callLbl.setText("电台呼号 SELF");
-        callLbl.setTextColor(TC_HINT);
-        callLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        callCard.addView(callLbl, matchWrap());
+        // ---- 信道区：标题行（右侧电台呼号）+ 横线 + 2×2 四宫格 ----
+        LinearLayout chHeader = new LinearLayout(pluginContext);
+        chHeader.setOrientation(LinearLayout.HORIZONTAL);
+        chHeader.setGravity(Gravity.CENTER_VERTICAL);
+        chHeader.setPadding(0, dp(12), 0, dp(6));
+        TextView chTitle = new TextView(pluginContext);
+        chTitle.setText("信道");
+        chTitle.setTextColor(TC_TEXT);
+        chTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        chTitle.setTypeface(Typeface.MONOSPACE);
+        chHeader.addView(chTitle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView chTitleEn = new TextView(pluginContext);
+        chTitleEn.setText(" CHANNEL");
+        chTitleEn.setTextColor(TC_HINT);
+        chTitleEn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        chTitleEn.setTypeface(Typeface.MONOSPACE);
+        chHeader.addView(chTitleEn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         radioCallView = new TextView(pluginContext);
         radioCallView.setTextColor(0xFFC8D6D1);
         radioCallView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         radioCallView.setTypeface(Typeface.MONOSPACE);
-        radioCallView.setPadding(0, dp(4), 0, 0);
-        radioCallView.setText("--");
-        callCard.addView(radioCallView, matchWrap());
-        LinearLayout.LayoutParams calllp = new LinearLayout.LayoutParams(0,
+        radioCallView.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        radioCallView.setPadding(dp(10), dp(8), dp(10), dp(8));
+        radioCallView.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
+        radioCallView.setText("电台呼号：未知");
+        LinearLayout.LayoutParams callLp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        calllp.leftMargin = dp(4);
-        teleRow.addView(callCard, calllp);
-        body.addView(teleRow, matchWrap());
+        callLp.leftMargin = dp(10);
+        chHeader.addView(radioCallView, callLp);
+        body.addView(chHeader, matchWrap());
+        View chLine = new View(pluginContext);
+        chLine.setBackgroundColor(TC_BORDER);
+        body.addView(chLine, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
 
-        // ---- PTT ----
-        body.addView(tacticalGroup("远程发射", "PTT"), matchWrap());
+        LinearLayout gridRow1 = new LinearLayout(pluginContext);
+        gridRow1.setOrientation(LinearLayout.HORIZONTAL);
+        gridRow1.setPadding(0, dp(8), 0, 0);
+        mainChCard = channelCard(gridRow1, "主信道 · MAIN", true, false);
+        digiChCard = channelCard(gridRow1, "APRS 信道 · DIGI", false, true);
+        // 订阅回放仍依赖 channelView 非空；它现在指向主信道格的名称行。
+        channelView = mainChCard[0];
+        body.addView(gridRow1, matchWrap());
+
+        LinearLayout gridRow2 = new LinearLayout(pluginContext);
+        gridRow2.setOrientation(LinearLayout.HORIZONTAL);
+        gridRow2.setPadding(0, dp(6), 0, 0);
+        subChCard = channelCard(gridRow2, "副信道 · SUB", false, false);
+        LinearLayout pttCard = new LinearLayout(pluginContext);
+        pttCard.setOrientation(LinearLayout.VERTICAL);
+        pttCard.setBackground(tacticalRect(TC_FIELD, 0xFF8A7140));
+        pttCard.setPadding(dp(10), dp(8), dp(8), dp(8));
+        pttCard.setMinimumHeight(dp(110));
+        TextView pttLbl = new TextView(pluginContext);
+        pttLbl.setText("远程发射 · PTT");
+        pttLbl.setTextColor(TC_HINT);
+        pttLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        pttLbl.setTypeface(Typeface.MONOSPACE);
+        pttCard.addView(pttLbl, matchWrap());
         pttButton = new Button(pluginContext);
         pttButton.setText("按住发射 · HOLD TO TX");
         pttButton.setTextColor(0xFFC8D6D1);
-        pttButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        pttButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         pttButton.setAllCaps(false);
         pttButton.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
-        pttButton.setPadding(0, dp(13), 0, dp(13));
+        pttButton.setPadding(0, dp(11), 0, dp(11));
         LinearLayout.LayoutParams pttlp = matchWrap();
-        pttlp.topMargin = dp(6);
-        body.addView(pttButton, pttlp);
+        pttlp.topMargin = dp(10);
+        pttCard.addView(pttButton, pttlp);
+        LinearLayout.LayoutParams pttCardLp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        pttCardLp.leftMargin = dp(4);
+        gridRow2.addView(pttCard, pttCardLp);
+        body.addView(gridRow2, matchWrap());
+        // 主/副信道格长按 3 秒才切换 PTT 发射侧；APRS 信道格不设监听（无动作）。
+        mainChCardView = (LinearLayout) gridRow1.getChildAt(0);
+        subChCardView = (LinearLayout) gridRow2.getChildAt(0);
+        attachTxHold(mainChCardView, false);
+        attachTxHold(subChCardView, true);
+        applyTxHighlight();
         pttButton.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent e) {
@@ -1000,6 +1858,156 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(tacticalRect(TC_FIELD, TC_BORDER));
         return box;
+    }
+
+    /** 信道四宫格中的一格；返回 [名称, 接收, 发射] 三个 TextView。 */
+    private TextView[] channelCard(LinearLayout parent, String label,
+                                   boolean accent, boolean right) {
+        LinearLayout card = new LinearLayout(pluginContext);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(tacticalRect(accent ? TC_PANEL : TC_FIELD,
+                accent ? TC_ACCENT : TC_BORDER));
+        card.setPadding(dp(10), dp(8), dp(8), dp(8));
+        card.setMinimumHeight(dp(110));
+        TextView lbl = new TextView(pluginContext);
+        lbl.setText(label);
+        lbl.setTextColor(TC_HINT);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        lbl.setTypeface(Typeface.MONOSPACE);
+        card.addView(lbl, matchWrap());
+        TextView name = new TextView(pluginContext);
+        name.setTextColor(accent ? 0xFFB8CFC7 : TC_TEXT);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        name.setTypeface(Typeface.MONOSPACE);
+        name.setSingleLine(true);
+        name.setPadding(0, dp(6), 0, 0);
+        name.setText("--");
+        card.addView(name, matchWrap());
+        TextView rx = channelCardLine("接收 --");
+        TextView tx = channelCardLine("发射 --");
+        card.addView(rx, matchWrap());
+        card.addView(tx, matchWrap());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (right) {
+            lp.leftMargin = dp(4);
+        } else {
+            lp.rightMargin = dp(4);
+        }
+        parent.addView(card, lp);
+        return new TextView[]{name, rx, tx};
+    }
+
+    private TextView channelCardLine(String text) {
+        TextView t = new TextView(pluginContext);
+        t.setText(text);
+        t.setTextColor(TC_SOFT);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setSingleLine(true);
+        t.setPadding(0, dp(2), 0, 0);
+        return t;
+    }
+
+    /** 发射侧选中高亮：选中格用亮边+微亮底，未选中格保持原配色；单守时副信道格禁用。 */
+    private void applyTxHighlight() {
+        if (mainChCardView == null || subChCardView == null) {
+            return;
+        }
+        boolean subSel = dualWatchOn && txSide == 1;
+        mainChCardView.setBackground(subSel
+                ? tacticalRect(TC_PANEL, TC_ACCENT)
+                : tacticalRect(TC_SEL_BG, TC_SEL_BORDER));
+        subChCardView.setBackground(subSel
+                ? tacticalRect(TC_SEL_BG, TC_SEL_BORDER)
+                : tacticalRect(TC_FIELD, TC_BORDER));
+        // 单守时副信道格整块禁用（连子 View 一起），点击无任何反应。
+        subChCardView.setEnabled(dualWatchOn);
+        subChCardView.setAlpha(dualWatchOn ? 1f : 0.55f);
+    }
+
+    /**
+     * 长按满 3 秒才切发射侧：按下开始计时，抬手 / 取消 / 手指移动超阈值即撤销。
+     * setOnLongClickListener 的阈值只有 500ms（ViewConfiguration），达不到 3 秒，
+     * 所以这里用触摸事件自己计时。单守时副信道格被 setEnabled(false)，不会进这里。
+     */
+    private void attachTxHold(View card, boolean useVfoB) {
+        card.setOnTouchListener((v, e) -> {
+            if (!v.isEnabled()) {
+                return false;
+            }
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    cancelTxHold();
+                    txHoldDownX = e.getX();
+                    txHoldDownY = e.getY();
+                    txHoldTask = () -> {
+                        txHoldTask = null;
+                        selectTxSide(useVfoB);
+                    };
+                    uiHandler.postDelayed(txHoldTask, TX_HOLD_MS);
+                    toast("长按 3 秒切换发射信道");
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(e.getX() - txHoldDownX) > dp(14)
+                            || Math.abs(e.getY() - txHoldDownY) > dp(14)) {
+                        cancelTxHold();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    cancelTxHold();
+                    return true;
+                default:
+                    return true;
+            }
+        });
+    }
+
+    private void cancelTxHold() {
+        if (txHoldTask != null) {
+            uiHandler.removeCallbacks(txHoldTask);
+            txHoldTask = null;
+        }
+    }
+
+    /** 合并多次刷新请求（防抖），并保证两次实际刷新至少间隔 1.5 秒（节流）。 */
+    private void scheduleCardRefresh(long delayMs) {
+        uiHandler.post(() -> {
+            uiHandler.removeCallbacks(cardRefreshTask);
+            long wait = Math.max(delayMs, CARD_REFRESH_THROTTLE_MS
+                    - (System.currentTimeMillis() - lastCardRefreshAtMs));
+            uiHandler.postDelayed(cardRefreshTask, Math.max(0L, wait));
+        });
+    }
+
+    /** 电台 EVENT_HT_* 事件通知钩子（读线程触发），只做节流刷新调度。 */
+    private void onRadioSettingsEvent() {
+        scheduleCardRefresh(900L);
+    }
+
+    /** 长按主/副信道格：后台写电台设置切发射侧，成功后更新选中高亮。 */
+    private void selectTxSide(boolean useVfoB) {
+        if (useVfoB && !dualWatchOn) {
+            return;
+        }
+        new Thread(() -> {
+            RadioChannelReader r = reader();
+            RadioChannelReader.WriteResult res = (r == null)
+                    ? null : r.setActiveVfo(useVfoB);
+            runOnUi(() -> {
+                if (res == null) {
+                    toast("电台未连接，无法切换发射信道");
+                    return;
+                }
+                if (res.ok) {
+                    txSide = useVfoB ? 1 : 0;
+                    applyTxHighlight();
+                    scheduleCardRefresh(600L);
+                }
+                toast(res.message);
+            });
+        }, "aprsfeed-txside").start();
     }
 
     /** One key/value row inside a tactical box. */
@@ -1393,9 +2401,117 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
     /** StatusListener for the current listening channel (name + frequency). */
     public void onChannelStatus(String status) {
-        if (channelView != null && status != null) {
-            channelView.setText(status);
+        if (channelView == null || status == null) {
+            return;
         }
+        // TNC 上报的是多行文本「信道：xx / 频率：xx MHz / 发射：xx MHz」，
+        // 拆成主信道格的名称 / 接收 / 发射三行，不显示信道号。
+        String name = "--";
+        String rx = "--";
+        String tx = null;
+        for (String line : status.split("\n")) {
+            String s = line.trim();
+            if (s.startsWith("信道：")) {
+                name = s.substring("信道：".length()).trim();
+            } else if (s.startsWith("频率：")) {
+                rx = firstFreq(s);
+            } else if (s.startsWith("发射：")) {
+                tx = firstFreq(s);
+            }
+        }
+        channelView.setText(name.isEmpty() ? "--" : name);
+        if (mainChCard != null && mainChCard.length == 3) {
+            mainChCard[1].setText("接收 " + rx);
+            mainChCard[2].setText("发射 " + (tx != null ? tx : rx));
+        }
+    }
+
+    private static String firstFreq(String line) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("[0-9]+\\.[0-9]+").matcher(line);
+        return m.find() ? m.group() : "--";
+    }
+
+    /**
+     * 后台读取电台设置帧 + 副信道/APRS 信道帧，刷新四宫格右侧两格。
+     * 主信道格由 onChannelStatus 的 TNC 上报驱动，不在这里改。
+     */
+    private void refreshChannelCards() {
+        lastCardRefreshAtMs = System.currentTimeMillis();
+        refreshChannelCards(0);
+    }
+
+    /**
+     * 读取失败时按 attempt 有限次重试：首次打开插件时 onReceive 的刷新常常发生在
+     * 蓝牙连上电台之前，固件还没应答，一次失败就 return 会让副/APRS 信道一直空白，
+     * 必须退出插件重进才刷新。连接事件也会主动触发本方法。
+     */
+    private void refreshChannelCards(final int attempt) {
+        if (digiChCard == null || subChCard == null) {
+            return;
+        }
+        new Thread(() -> {
+            RadioChannelReader r = reader();
+            if (r == null) {
+                return;
+            }
+            // 电台侧（本机按键/其它设备）改了设置时，把已有的 EVENT_HT_* 通知
+            // 转发给四宫格刷新；reader 存在即注册，重复注册只是覆盖同一个钩子。
+            r.setRadioEventHook(this::onRadioSettingsEvent);
+            RadioChannelReader.RadioSettings st = r.readRadioSettings();
+            if (st == null) {
+                if (attempt < 3) {
+                    new android.os.Handler(android.os.Looper.getMainLooper())
+                            .postDelayed(() -> {
+                                if (dropDownVisible) {
+                                    refreshChannelCards(attempt + 1);
+                                }
+                            }, 1200L + 600L * attempt);
+                }
+                return;
+            }
+            RadioChannelReader.ChannelInfo sub = r.readChannel(st.channelB);
+            int digiId = st.digitalChannel > 0 ? st.digitalChannel - 1 : -1;
+            RadioChannelReader.ChannelInfo digi = r.readChannel(digiId);
+            runOnUi(() -> {
+                if (digiChCard == null || subChCard == null) {
+                    return;
+                }
+                // 用回读的设置帧同步发射侧选中态：doubleChannel=2 表示双守发射B。
+                dualWatchOn = st.dualWatch;
+                txSide = st.doubleChannel == 2 ? 1 : 0;
+                applyTxHighlight();
+                applyCard(digiChCard, digi);
+                if (!st.dualWatch) {
+                    subChCard[0].setText("单守模式");
+                    subChCard[1].setVisibility(View.GONE);
+                    subChCard[2].setVisibility(View.GONE);
+                } else {
+                    subChCard[1].setVisibility(View.VISIBLE);
+                    subChCard[2].setVisibility(View.VISIBLE);
+                    applyCard(subChCard, sub);
+                }
+            });
+        }, "aprsfeed-channel-cards").start();
+    }
+
+    private static void applyCard(TextView[] card, RadioChannelReader.ChannelInfo info) {
+        if (card == null || card.length != 3) {
+            return;
+        }
+        if (info == null) {
+            card[0].setText("--");
+            card[1].setText("接收 --");
+            card[2].setText("发射 --");
+            return;
+        }
+        String name = (info.name == null || info.name.trim().isEmpty())
+                ? "--" : info.name.trim();
+        card[0].setText(name);
+        card[1].setText("接收 " + (info.rxFreqMHz > 0
+                ? String.format(java.util.Locale.US, "%.5f", info.rxFreqMHz) : "--"));
+        card[2].setText("发射 " + (info.txFreqMHz > 0
+                ? String.format(java.util.Locale.US, "%.5f", info.txFreqMHz) : "--"));
     }
 
     /**
@@ -1429,6 +2545,14 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
                         && !manager.isVoiceRunning()) {
                     manager.startVoice();
                 }
+                // 蓝牙连上电台后主动刷新一次四宫格：首次打开插件时 onReceive 的
+                // 刷新在连接之前发生，连上后固件需短暂时间才应答，故延时触发。
+                new android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(() -> {
+                            if (dropDownVisible) {
+                                refreshChannelCards();
+                            }
+                        }, 800);
             } else {
                 btStatusView.setTextColor(TC_SOFT);
                 btStatusView.setTypeface(android.graphics.Typeface.DEFAULT);
@@ -1650,7 +2774,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     }
 
     /** 输入行：小标签 + 输入框，整体作为一行加入页面。 */
-    private LinearLayout tacticalEditRow(String label, String en, EditText field) {
+    private LinearLayout tacticalEditRow(String label, String en, View field) {
         LinearLayout box = new LinearLayout(pluginContext);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(0, dp(6), 0, dp(2));
@@ -1858,7 +2982,13 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
             manager.setLogListener(null);
             manager.setTncStatusListener(null);
             manager.setChannelListener(null);
+            RadioChannelReader r = reader();
+            if (r != null) {
+                r.setRadioEventHook(null);
+            }
         }
+        cancelTxHold();
+        uiHandler.removeCallbacks(cardRefreshTask);
     }
 
     @Override
@@ -1875,14 +3005,41 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
 
     @Override
     public void disposeImpl() {
+        cancelTxHold();
+        uiHandler.removeCallbacks(cardRefreshTask);
         if (manager != null) {
             manager.setStatusListener(null);
             manager.setLogListener(null);
             manager.setTncStatusListener(null);
             manager.setChannelListener(null);
+            RadioChannelReader r = reader();
+            if (r != null) {
+                r.setRadioEventHook(null);
+            }
         }
         panelView = null;
         settingsView = null;
+        sendView = null;
+        channelPageView = null;
+        channelListBox = null;
+        channelPageStatus = null;
+        channelEditToggle = null;
+        channelEditSection = null;
+        channelWriteButton = null;
+        channelDeleteButton = null;
+        channelEditExpanded = false;
+        channelWriteArmed = false;
+        channelDeleteArmed = false;
+        channelOnlyData = false;
+        channelEditTitle = null;
+        channelEditName = null;
+        channelEditRx = null;
+        channelEditTx = null;
+        channelEditTxTone = null;
+        channelEditRxTone = null;
+        channelEditMute = null;
+        channelEditWide = null;
+        channelLoaded = new ArrayList<>();
         serverField = null;
         uplinkBox = null;
         portField = null;
@@ -1901,6 +3058,9 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         btStatusView = null;
         channelView = null;
         radioCallView = null;
+        mainChCard = null;
+        digiChCard = null;
+        subChCard = null;
         feedGpsBox = null;
         logBuffer.clear();
     }

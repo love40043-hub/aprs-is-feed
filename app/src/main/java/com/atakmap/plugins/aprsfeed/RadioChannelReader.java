@@ -35,6 +35,10 @@ public final class RadioChannelReader {
     private static final int CMD_EVENT_NOTIFICATION = 9;
     private static final int CMD_READ_RF_CH = 13;
     private static final int CMD_READ_SETTINGS = 10;
+    /** 写电台整机设置（A/B 守候信道、双守、数字/APRS 信道等），载荷 12 字节。 */
+    private static final int CMD_WRITE_SETTINGS = 11;
+    /** 写单个 RF 信道（名称/频率/亚音/功率/带宽），载荷 25 字节。 */
+    private static final int CMD_WRITE_RF_CH = 14;
     private static final int CMD_GET_HT_STATUS = 20;
     /** 读取 BSS 设置（含电台自己用于发射信标的 APRS 呼号），组 2 命令 33。 */
     private static final int CMD_READ_BSS_SETTINGS = 33;
@@ -76,6 +80,12 @@ public final class RadioChannelReader {
     private static final int GROUP_COUNT = 6;
     /** 全机信道总数：HT 状态返回的当前信道是绝对索引 [0, 179]。 */
     private static final int TOTAL_CHANNELS = CHANNELS_PER_GROUP * GROUP_COUNT;
+    /** 全量扫描时进入稀疏探测前允许的连续无响应次数。 */
+    private static final int MAX_CONSECUTIVE_MISS = 8;
+    /** 稀疏探测间隔：连续无响应后每 N 个索引仍试读一次，避免漏掉后面编程过的信道。 */
+    private static final int SPARSE_PROBE_INTERVAL = 3;
+    /** 全量扫描的单次等待：空信道不应答，不能用常规 5 秒超时逐个等。 */
+    private static final int SCAN_TIMEOUT_MS = 1000;
 
     private static final long POLL_INTERVAL_MS = 3000L;
     /** 查询失败后的短退避：通道拥塞（APRS/语音网关全开）时持续快速重试，不冻结。 */
@@ -132,18 +142,27 @@ public final class RadioChannelReader {
         double[] getPhonePosition();
     }
 
-    /** 一次读取到的信道信息。 */
+    /** 一次读取到的信道信息；tone 为 16bit 原始哑音值，0 表示无哑音。 */
     public static final class ChannelInfo {
         public final int channelId;
         public final String name;
         public final double rxFreqMHz;
         public final double txFreqMHz;
+        public final int txToneRaw;
+        public final int rxToneRaw;
 
         public ChannelInfo(int channelId, String name, double rxFreqMHz, double txFreqMHz) {
+            this(channelId, name, rxFreqMHz, txFreqMHz, 0, 0);
+        }
+
+        public ChannelInfo(int channelId, String name, double rxFreqMHz, double txFreqMHz,
+                           int txToneRaw, int rxToneRaw) {
             this.channelId = channelId;
             this.name = name;
             this.rxFreqMHz = rxFreqMHz;
             this.txFreqMHz = txFreqMHz;
+            this.txToneRaw = txToneRaw;
+            this.rxToneRaw = rxToneRaw;
         }
     }
 
@@ -169,6 +188,8 @@ public final class RadioChannelReader {
     private volatile CallsignListener callsignListener;
     /** 诊断输出回调（可为 null）。 */
     private volatile DiagListener diagListener;
+    /** 电台状态/信道/设置变更通知的外部钩子（可为 null）；只在读线程里触发。 */
+    private volatile Runnable radioEventHook;
     /** BSS 呼号连续失败次数，用于有限次重试（连接抖动/首次握手期常会超时一次）。 */
     private int bssAttempts;
     /** 首次读呼号的起始时刻：连接刚建立时固件常丢掉第一帧，延后一点点再发。 */
@@ -249,6 +270,15 @@ public final class RadioChannelReader {
     /** 最近一次从电台读回的自有 APRS 呼号（含 SSID）；未知返回空串。 */
     public String getSelfRadioCall() {
         return lastSelfCall;
+    }
+
+    /**
+     * 注册电台状态/信道/设置变更通知钩子（可为 null）。
+     * 用于把已有的 EVENT_HT_* 通知转发给主页面四宫格刷新；回调运行在读线程，
+     * 实现方须自行切回主线程，且不得在此处执行耗时的蓝牙命令。
+     */
+    public void setRadioEventHook(Runnable hook) {
+        this.radioEventHook = hook;
     }
 
     /** 注册诊断回调（可为 null）：读呼号失败等只在 logcat 可见的信息会推到面板 LOG。 */
@@ -381,6 +411,14 @@ public final class RadioChannelReader {
                 if (eventType == EVENT_HT_STATUS_CHANGED || eventType == EVENT_HT_CH_CHANGED
                         || eventType == EVENT_HT_SETTINGS_CHANGED) {
                     dirty = true;
+                    Runnable hook = radioEventHook;
+                    if (hook != null) {
+                        try {
+                            hook.run();
+                        } catch (Exception e) {
+                            Log.w(TAG, "radio event hook failed: " + e.getMessage());
+                        }
+                    }
                 }
             }
             return;
@@ -420,11 +458,18 @@ public final class RadioChannelReader {
                 || cmd == CMD_GET_HT_STATUS || cmd == CMD_READ_BSS_SETTINGS
                 // 这两条也是我们自己发的（SET_POSITION / GET_POSITION），
                 // 不回包时不该被当成「固件回了未实现命令」打 HEX 噪音。
-                || cmd == CMD_SET_POSITION || cmd == CMD_GET_POSITION;
+                || cmd == CMD_SET_POSITION || cmd == CMD_GET_POSITION
+                || cmd == CMD_WRITE_SETTINGS || cmd == CMD_WRITE_RF_CH;
     }
 
     /** 同步发送命令并等待回复（2s 超时）。在轮询线程调用。 */
     private CommandReply sendCommandSync(int commandGroup, int command, byte[] body)
+            throws InterruptedException {
+        return sendCommandSync(commandGroup, command, body, COMMAND_TIMEOUT_MS);
+    }
+
+    private CommandReply sendCommandSync(int commandGroup, int command, byte[] body,
+                                         int timeoutMs)
             throws InterruptedException {
         synchronized (commandLock) {
             PendingRequest req = new PendingRequest();
@@ -441,13 +486,525 @@ public final class RadioChannelReader {
                 }
                 return null;
             }
-            boolean ok = req.latch.await(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            boolean ok = req.latch.await(timeoutMs, TimeUnit.MILLISECONDS);
             synchronized (pendingLock) {
                 if (pending == req) {
                     pending = null;
                 }
             }
             return ok ? req.reply : null;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 信道管理公开 API（供插件的独立信道页调用；所有方法会阻塞，必须在后台线程执行）
+    // ---------------------------------------------------------------------
+
+    /** 写一个信道的参数；name 用 GBK 编码，与电台一致。 */
+    public static final class ChannelSpec {
+        public final String name;
+        public final double rxFreqMHz;
+        public final double txFreqMHz;
+        public final Object txTone;
+        public final Object rxTone;
+        public final boolean scanEnabled;
+        public final boolean muted;
+        public final int txPowerLevel;
+        public final boolean wideBandwidth;
+
+        public ChannelSpec(String name, double rxFreqMHz, double txFreqMHz,
+                           Object txTone, Object rxTone, boolean scanEnabled,
+                           boolean muted, int txPowerLevel, boolean wideBandwidth) {
+            this.name = name;
+            this.rxFreqMHz = rxFreqMHz;
+            this.txFreqMHz = txFreqMHz;
+            this.txTone = txTone;
+            this.rxTone = rxTone;
+            this.scanEnabled = scanEnabled;
+            this.muted = muted;
+            this.txPowerLevel = txPowerLevel;
+            this.wideBandwidth = wideBandwidth;
+        }
+    }
+
+    public static final int TX_POWER_LOW = 0;
+    public static final int TX_POWER_MED = 1;
+    public static final int TX_POWER_HIGH = 2;
+
+    /** 一次写操作的结果。 */
+    public static final class WriteResult {
+        public final boolean ok;
+        public final String message;
+
+        WriteResult(boolean ok, String message) {
+            this.ok = ok;
+            this.message = message;
+        }
+    }
+
+    /** 电台整机设置快照（守候信道 / 双守 / 数字 APRS 信道）。 */
+    public static final class RadioSettings {
+        public final int channelA;
+        public final int channelB;
+        public final boolean dualWatch;
+        /** doubleChannel 原始值：0=单守，1=双守发射A，2=双守发射B。 */
+        public final int doubleChannel;
+        /** autoShareLocCh 原始值：组内 1..30（1-based），0/31 通常表示未启用。 */
+        public final int digitalChannel;
+        public final int activeVfo;
+
+        RadioSettings(int channelA, int channelB, int doubleChannel,
+                      int digitalChannel, int activeVfo) {
+            this.channelA = channelA;
+            this.channelB = channelB;
+            this.dualWatch = doubleChannel != 0;
+            this.doubleChannel = doubleChannel;
+            this.digitalChannel = digitalChannel;
+            this.activeVfo = activeVfo;
+        }
+    }
+
+    /** 读取电台整机设置；失败返回 null。 */
+    public RadioSettings readRadioSettings() {
+        try {
+            CommandReply st = sendCommandSync(BASIC_GROUP, CMD_READ_SETTINGS, new byte[0]);
+            if (st == null || st.status != STATUS_SUCCESS
+                    || st.payload == null || st.payload.length < 12) {
+                return null;
+            }
+            SettingsState s = SettingsState.parse(st.payload);
+            if (s == null) {
+                return null;
+            }
+            return new RadioSettings(s.channelA, s.channelB, s.doubleChannel,
+                    s.autoShareLocCh, s.vfoX);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
+    /** 读取单个信道（绝对索引 0..179）；失败返回 null。GBK 名称解码。 */
+    public ChannelInfo readChannel(int channelId) {
+        return readChannel(channelId, COMMAND_TIMEOUT_MS);
+    }
+
+    private ChannelInfo readChannel(int channelId, int timeoutMs) {
+        if (channelId < 0 || channelId >= TOTAL_CHANNELS) {
+            return null;
+        }
+        try {
+            CommandReply ch = sendCommandSync(
+                    BASIC_GROUP, CMD_READ_RF_CH, new byte[]{(byte) channelId}, timeoutMs);
+            if (ch == null || ch.status != STATUS_SUCCESS
+                    || ch.payload == null || ch.payload.length < 16) {
+                return null;
+            }
+            return parseChannelSummary(ch.payload, channelId);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
+    /** 读取整个信道组（组 0..5，每组 30 个）；返回该组已成功读出的信道。 */
+    public java.util.List<ChannelInfo> readChannelGroup(int groupIndex) {
+        java.util.List<ChannelInfo> out = new java.util.ArrayList<>();
+        if (groupIndex < 0 || groupIndex >= GROUP_COUNT) {
+            return out;
+        }
+        int base = groupIndex * CHANNELS_PER_GROUP;
+        for (int i = 0; i < CHANNELS_PER_GROUP; i++) {
+            if (Thread.currentThread().isInterrupted()) {
+                break;
+            }
+            ChannelInfo info = readChannel(base + i);
+            if (info != null) {
+                out.add(info);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 读取全部 180 个信道，恒定返回 180 行：读不到的用空占位补齐，
+     * 保证列表能显示并选中 CH1..CH180（空行也可直接写入）。
+     * 空信道不应答，故用 SCAN_TIMEOUT_MS 短超时；连续无响应后转稀疏探测，
+     * 每 SPARSE_PROBE_INTERVAL 个仍试读一次，一旦命中即恢复全速，
+     * 这样后面编程过的信道不会被整段漏掉，也不会逐个等满超时。
+     */
+    public java.util.List<ChannelInfo> readAllChannels() {
+        java.util.List<ChannelInfo> out = new java.util.ArrayList<>(TOTAL_CHANNELS);
+        int consecutiveMiss = 0;
+        for (int i = 0; i < TOTAL_CHANNELS; i++) {
+            if (Thread.currentThread().isInterrupted()) {
+                break;
+            }
+            boolean sparse = consecutiveMiss >= MAX_CONSECUTIVE_MISS;
+            boolean probe = !sparse || (i % SPARSE_PROBE_INTERVAL == 0);
+            ChannelInfo info = probe ? readChannel(i, SCAN_TIMEOUT_MS) : null;
+            if (info != null) {
+                out.add(info);
+                consecutiveMiss = 0;
+            } else {
+                out.add(new ChannelInfo(i, "", 0.0, 0.0));
+                if (probe) {
+                    consecutiveMiss++;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 写一个信道，并在无 ACK 时回读校验（固件偶尔应用了设置却丢 ACK）。
+     * 成功后 dirty 置位，让轮询线程立即刷新主面板显示。
+     */
+    public WriteResult writeChannel(int channelId, ChannelSpec spec) {
+        if (channelId < 0 || channelId >= TOTAL_CHANNELS) {
+            return new WriteResult(false, "信道号超出范围");
+        }
+        if (spec == null || spec.rxFreqMHz <= 0 || spec.txFreqMHz <= 0) {
+            return new WriteResult(false, "频率必须大于 0");
+        }
+        try {
+            byte[] body = buildChannelBytes(channelId, spec);
+            CommandReply write = sendCommandSync(BASIC_GROUP, CMD_WRITE_RF_CH, body);
+            boolean acked = write != null && write.status == STATUS_SUCCESS;
+            if (!acked) {
+                ChannelInfo verify = readChannel(channelId);
+                if (verify == null
+                        || Math.abs(verify.rxFreqMHz - spec.rxFreqMHz) > 0.00001
+                        || Math.abs(verify.txFreqMHz - spec.txFreqMHz) > 0.00001) {
+                    return new WriteResult(false,
+                            write == null ? "写入无响应" : "写入失败（回读不一致）");
+                }
+            }
+            dirty = true;
+            return new WriteResult(true, "信道 " + (channelId + 1) + " 已保存");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new WriteResult(false, "写入被中断");
+        }
+    }
+
+    /**
+     * 清空一个信道的数据（名称、收发频率、哑音、功率/带宽标志全部归零），
+     * 走 WRITE_RF_CH 写一帧全 0 的信道，并在丢 ACK 时回读确认已空。
+     */
+    public WriteResult clearChannel(int channelId) {
+        if (channelId < 0 || channelId >= TOTAL_CHANNELS) {
+            return new WriteResult(false, "信道号超出范围");
+        }
+        try {
+            ChannelSpec blank = new ChannelSpec("", 0, 0, null, null,
+                    false, false, TX_POWER_LOW, false);
+            CommandReply write = sendCommandSync(
+                    BASIC_GROUP, CMD_WRITE_RF_CH, buildChannelBytes(channelId, blank));
+            boolean acked = write != null && write.status == STATUS_SUCCESS;
+            if (!acked) {
+                ChannelInfo verify = readChannel(channelId);
+                if (verify == null || verify.rxFreqMHz > 0 || verify.txFreqMHz > 0
+                        || (verify.name != null && !verify.name.isEmpty())) {
+                    return new WriteResult(false,
+                            write == null ? "清空无响应" : "清空失败（回读仍有数据）");
+                }
+            }
+            dirty = true;
+            return new WriteResult(true, "信道 " + (channelId + 1) + " 数据已清空");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new WriteResult(false, "清空被中断");
+        }
+    }
+
+    /** 设置主守候信道（VFO-A 的 A 槽，绝对索引 0..179）；写设置帧后回读校验。 */
+    public WriteResult setWatchChannel(int channelId) {
+        return patchSettings(channelId, null, null, null, null, "主守候");
+    }
+
+    /**
+     * 设置副频道 / 副守候（VFO-B 的 B 槽，绝对索引 0..179）。
+     * 需配合双守开启才会真正双守监听；channelA/channelB 都是 0-based 绝对索引。
+     */
+    public WriteResult setSubWatchChannel(int channelId) {
+        return patchSettings(null, channelId, null, null, null, "副频道");
+    }
+
+    /**
+     * 设置数字（APRS）信道：autoShareLocCh 字段。
+     * 该字段在 N76/N75 固件上是 1-based 全局信道号（与 channelA/channelB 的
+     * 0-based 绝对索引不同），实测 CH30→30、CH31→31 生效，故编码为 channelId + 1。
+     * 字段只有 5bit，上限 31：CH1..CH31 可设，CH32 以后固件无法表示，
+     * 直接返回明确错误，不再取模写成错误的信道。
+     */
+    public WriteResult setDigitalChannel(int channelId) {
+        if (channelId < 0 || channelId >= TOTAL_CHANNELS) {
+            return new WriteResult(false, "APRS 信道号超出范围");
+        }
+        int encoded = channelId + 1;
+        if (encoded > 31) {
+            return new WriteResult(false,
+                    "APRS 数字信道字段仅支持 CH1–CH31（5bit 上限），当前 CH" + encoded);
+        }
+        return patchSettings(null, null, null, null, encoded, "APRS 数字信道");
+    }
+
+    /** 单守 / 双守：doubleChannel 字段，0=单守，1=双守。 */
+    public WriteResult setDualWatch(boolean enabled) {
+        return patchSettings(null, null, null, enabled ? 1 : 0, null,
+                enabled ? "双守" : "单守");
+    }
+
+    /**
+     * 切换 PTT 发射侧（主信道 A / 副信道 B）。
+     * 移植自 TAK-UV-CORE setActiveVfo：这类电台真正决定 A/B 发射侧的是
+     * doubleChannel 选择位（0=单守，1=双守发射A，2=双守发射B）；
+     * 部分固件只认 vfoX，主写失败时再按 vfoX 兜底写一次。
+     * 单守（doubleChannel=0）时电台本来就只在主信道 A 发射：点主信道不写任何
+     * 设置帧（否则会把 0 改成 1，误激活双守），点副信道直接拒绝。
+     */
+    public WriteResult setActiveVfo(boolean useVfoB) {
+        RadioSettings st = readRadioSettings();
+        if (st == null) {
+            return new WriteResult(false, "读取电台设置失败");
+        }
+        if (st.doubleChannel == 0) {
+            if (useVfoB) {
+                return new WriteResult(false, "单守模式，副信道不能发射");
+            }
+            return new WriteResult(true, "单守模式，PTT 已在主信道发射");
+        }
+        WriteResult primary = patchSettings(null, null, null,
+                useVfoB ? 2 : 1, null,
+                useVfoB ? "发射切到副信道" : "发射切到主信道");
+        if (primary.ok) {
+            return primary;
+        }
+        WriteResult fallback = patchSettings(null, null, useVfoB ? 2 : 0,
+                null, null, "发射侧(vfoX)");
+        if (fallback.ok) {
+            return fallback;
+        }
+        return primary;
+    }
+
+    private WriteResult patchSettings(Integer newA, Integer newB, Integer newVfoX,
+                                      Integer newDouble, Integer newDigital, String what) {
+        try {
+            CommandReply read = sendCommandSync(BASIC_GROUP, CMD_READ_SETTINGS, new byte[0]);
+            if (read == null || read.status != STATUS_SUCCESS
+                    || read.payload == null || read.payload.length < 12) {
+                return new WriteResult(false, "读取电台设置失败");
+            }
+            byte[] modified = modifySettingsRaw(
+                    read.payload, newA, newB, newDouble, newDigital, newVfoX);
+            if (modified == null) {
+                return new WriteResult(false, "设置帧构建失败");
+            }
+            CommandReply write = sendCommandSync(BASIC_GROUP, CMD_WRITE_SETTINGS, modified);
+            boolean acked = write != null && write.status == STATUS_SUCCESS;
+            if (!acked) {
+                // 固件偶尔应用了设置却丢 WRITE_SETTINGS 的 ACK：回读确认，避免误报失败。
+                CommandReply verify = sendCommandSync(
+                        BASIC_GROUP, CMD_READ_SETTINGS, new byte[0]);
+                SettingsState observed = (verify == null
+                        || verify.status != STATUS_SUCCESS || verify.payload == null)
+                        ? null : SettingsState.parse(verify.payload);
+                if (observed == null || !settingsMatch(observed,
+                        newA, newB, newDouble, newDigital, newVfoX)) {
+                    return new WriteResult(false,
+                            write == null ? what + "写入无响应" : what + "写入失败（回读不一致）");
+                }
+            }
+            dirty = true;
+            return new WriteResult(true, what + "已设置");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new WriteResult(false, what + "设置被中断");
+        }
+    }
+
+    /** 回读校验：A/B 与数字信道字段都兼容固件的 0-based / 1-based 两种回读口径。 */
+    private static boolean settingsMatch(SettingsState s, Integer newA, Integer newB,
+                                         Integer newDouble, Integer newDigital,
+                                         Integer newVfoX) {
+        if (newA != null && s.channelA != newA && s.channelA != newA + 1) {
+            return false;
+        }
+        if (newB != null && s.channelB != newB && s.channelB != newB + 1) {
+            return false;
+        }
+        if (newDouble != null && s.doubleChannel != newDouble) {
+            return false;
+        }
+        if (newDigital != null && s.autoShareLocCh != newDigital
+                && s.autoShareLocCh != newDigital - 1) {
+            return false;
+        }
+        if (newVfoX != null && s.vfoX != newVfoX) {
+            return false;
+        }
+        return true;
+    }
+
+    /** 组装 WRITE_RF_CH 载荷（25 字节，位级布局与 TAK-UV-CORE 一致）。 */
+    private static byte[] buildChannelBytes(int channelId, ChannelSpec spec) {
+        BitWriter w = new BitWriter(25);
+        w.writeInt(channelId, 8);
+        w.writeInt(0, 2);
+        w.writeInt((int) (spec.txFreqMHz * 1e6), 30);
+        w.writeInt(0, 2);
+        w.writeInt((int) (spec.rxFreqMHz * 1e6), 30);
+        w.writeInt(encodeTone(spec.txTone), 16);
+        w.writeInt(encodeTone(spec.rxTone), 16);
+        w.writeBool(spec.scanEnabled);
+        w.writeBool(spec.txPowerLevel == TX_POWER_HIGH);
+        w.writeBool(false);
+        w.writeInt(spec.wideBandwidth ? 1 : 0, 1);
+        w.writeBool(false);
+        w.writeBool(false);
+        w.writeBool(spec.txPowerLevel == TX_POWER_MED);
+        w.writeBool(false);
+        w.writeBool(false);
+        w.writeBool(false);
+        w.writeBool(false);
+        w.writeBool(spec.muted);
+        w.writeInt(0, 4);
+        String name = spec.name == null ? "" : spec.name;
+        byte[] nameBytes = name.getBytes(Charset.forName("GBK"));
+        w.writeBytes(Arrays.copyOf(nameBytes, 10));
+        return w.toByteArray();
+    }
+
+    private static int encodeTone(Object tone) {
+        if (tone == null) {
+            return 0;
+        }
+        if (tone instanceof Double) {
+            return (int) (((Double) tone) * 100.0);
+        }
+        if (tone instanceof Integer) {
+            return (Integer) tone;
+        }
+        return 0;
+    }
+
+    /** 供 UI 侧把哑音输入换算成信道帧里的 16bit 原值，便于写入后立即回填显示。 */
+    public static int toneToRaw(Object tone) {
+        return encodeTone(tone);
+    }
+
+    /**
+     * 只改写 READ_SETTINGS 返回帧的前 12 字节中的指定字段，其余原样保留
+     * （移植自 TAK-UV-CORE modifySettingsRaw）。
+     */
+    private static byte[] modifySettingsRaw(byte[] raw,
+                                            Integer newA, Integer newB,
+                                            Integer newDouble, Integer newDigital,
+                                            Integer newVfoX) {
+        if (raw == null || raw.length < 12) {
+            return null;
+        }
+        try {
+            BitReader r = new BitReader(raw);
+            int channelALower = r.readInt(4);
+            int channelBLower = r.readInt(4);
+            boolean scan = r.readBool();
+            int aghfpCallMode = r.readInt(1);
+            int doubleChannel = r.readInt(2);
+            int squelchLevel = r.readInt(4);
+            boolean tailElim = r.readBool();
+            boolean autoRelayEn = r.readBool();
+            boolean autoPowerOn = r.readBool();
+            boolean keepAghfpLink = r.readBool();
+            int micGain = r.readInt(3);
+            int txHoldTime = r.readInt(4);
+            int txTimeLimit = r.readInt(5);
+            int localSpeaker = r.readInt(2);
+            int btMicGain = r.readInt(3);
+            boolean adaptiveResponse = r.readBool();
+            boolean disTone = r.readBool();
+            boolean powerSavingMode = r.readBool();
+            int autoPowerOff = r.readInt(3);
+            int autoShareLocCh = r.readInt(5);
+            int hmSpeaker = r.readInt(2);
+            int positioningSystem = r.readInt(4);
+            int timeOffset = r.readInt(6);
+            boolean useFreqRange2 = r.readBool();
+            boolean pttLock = r.readBool();
+            boolean leadingSyncBitEn = r.readBool();
+            boolean pairingAtPowerOn = r.readBool();
+            int screenTimeout = r.readInt(5);
+            int vfoX = r.readInt(2);
+            boolean imperialUnit = r.readBool();
+            int channelAUpper = r.readInt(4);
+            int channelBUpper = r.readInt(4);
+            int wxMode = r.readInt(2);
+            int noaaCh = r.readInt(4);
+            int vfo1TxPowerX = r.readInt(2);
+            int vfo2TxPowerX = r.readInt(2);
+            boolean disDigitalMute = r.readBool();
+            boolean signalingEccEn = r.readBool();
+            boolean chDataLock = r.readBool();
+
+            int currentA = (channelAUpper << 4) | channelALower;
+            int currentB = (channelBUpper << 4) | channelBLower;
+            int nextA = newA != null ? newA : currentA;
+            int nextB = newB != null ? newB : currentB;
+            int nextDouble = newDouble != null ? newDouble : doubleChannel;
+            int nextDigital = newDigital != null ? newDigital : autoShareLocCh;
+            int nextVfoX = newVfoX != null ? newVfoX : vfoX;
+
+            BitWriter w = new BitWriter(12);
+            w.writeInt(nextA & 0x0F, 4);
+            w.writeInt(nextB & 0x0F, 4);
+            w.writeBool(scan);
+            w.writeInt(aghfpCallMode, 1);
+            w.writeInt(nextDouble, 2);
+            w.writeInt(squelchLevel, 4);
+            w.writeBool(tailElim);
+            w.writeBool(autoRelayEn);
+            w.writeBool(autoPowerOn);
+            w.writeBool(keepAghfpLink);
+            w.writeInt(micGain, 3);
+            w.writeInt(txHoldTime, 4);
+            w.writeInt(txTimeLimit, 5);
+            w.writeInt(localSpeaker, 2);
+            w.writeInt(btMicGain, 3);
+            w.writeBool(adaptiveResponse);
+            w.writeBool(disTone);
+            w.writeBool(powerSavingMode);
+            w.writeInt(autoPowerOff, 3);
+            w.writeInt(nextDigital, 5);
+            w.writeInt(hmSpeaker, 2);
+            w.writeInt(positioningSystem, 4);
+            w.writeInt(timeOffset, 6);
+            w.writeBool(useFreqRange2);
+            w.writeBool(pttLock);
+            w.writeBool(leadingSyncBitEn);
+            w.writeBool(pairingAtPowerOn);
+            w.writeInt(screenTimeout, 5);
+            w.writeInt(nextVfoX, 2);
+            w.writeBool(imperialUnit);
+            w.writeInt((nextA >> 4) & 0x0F, 4);
+            w.writeInt((nextB >> 4) & 0x0F, 4);
+            w.writeInt(wxMode, 2);
+            w.writeInt(noaaCh, 4);
+            w.writeInt(vfo1TxPowerX, 2);
+            w.writeInt(vfo2TxPowerX, 2);
+            w.writeBool(disDigitalMute);
+            w.writeBool(signalingEccEn);
+            w.writeBool(chDataLock);
+            w.skipBits(3);
+
+            byte[] first12 = w.toByteArray();
+            byte[] result = raw.clone();
+            System.arraycopy(first12, 0, result, 0, Math.min(12, first12.length));
+            return result;
+        } catch (Exception e) {
+            Log.e(TAG, "modifySettingsRaw failed: " + e.getMessage());
+            return null;
         }
     }
 
@@ -941,11 +1498,17 @@ public final class RadioChannelReader {
                 | ((payload[7] & 0xFF) << 8)
                 | (payload[8] & 0xFF);
         String name = decodeChannelName(payload);
+        // 与 buildChannelBytes 对称：频率之后是 16bit 发射哑音、16bit 接收哑音。
+        int txToneRaw = payload.length > 10
+                ? ((payload[9] & 0xFF) << 8) | (payload[10] & 0xFF) : 0;
+        int rxToneRaw = payload.length > 12
+                ? ((payload[11] & 0xFF) << 8) | (payload[12] & 0xFF) : 0;
         return new ChannelInfo(
                 channelId,
                 name,
                 rxFreqHz <= 0 ? 0.0 : (rxFreqHz / 1_000_000.0),
-                txFreqHz <= 0 ? 0.0 : (txFreqHz / 1_000_000.0));
+                txFreqHz <= 0 ? 0.0 : (txFreqHz / 1_000_000.0),
+                txToneRaw, rxToneRaw);
     }
 
     /** GBK 解码信道名（乱码修复核心），截断到 \\0 并去空白。 */
@@ -1111,6 +1674,10 @@ public final class RadioChannelReader {
             for (byte b : data) {
                 writeInt(b & 0xFF, 8);
             }
+        }
+
+        void skipBits(int count) {
+            bitPos += count;
         }
 
         byte[] toByteArray() {
