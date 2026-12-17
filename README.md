@@ -5,7 +5,7 @@
 并支持经蓝牙音频通道的双向语音网关。**独立插件，不依赖任何其他插件。**
 
 - 显示名：**APRS-IS Feed**
-- 当前版本：**1.4.3（versionCode 11403）** — 在 1.4.2 哑光战术风 UI 与稳定性优化基础上，新增独立信道管理页（N76/N75 与外贸 UVPro 同源私有协议：GBK 中文名、全 180 信道、主守候/副频道/APRS 数字信道设置、单守/双守、CTCSS/DCS 哑音预设、删除信道、编辑区折叠防误触）；发消息页战术风重设计；主面板遥测区改为信道四宫格并在标题行显示电台呼号；主/副信道格去掉跳转，改为**长按 3 秒**切 PTT 发射侧并高亮；写操作完成与电台设置变更通知即时刷新四宫格。收发行为与 1.4.1 一致。
+- 当前版本：**1.5.3（versionCode 11503）** — 在 1.4.3 基础上完成与卫星追踪插件的**过境单守联动**：卫星覆盖进入时先发最后一条普通 APRS 信标，随后 TxGuard 全拦截其它发射并由命令35按 Doppler 自动写频；当前卫星选择的档位是 APRS 模式时，守候期按间隔自动发卫星 APRS 信标（源呼号严格取电台 BSS 读回呼号，路径 ISS 走 `RS0ISS`，注释可自定义，默认 `ATAK SAT-GUARD`）；退出时全零退出卫星频率模式、恢复发射。设置页「03 卫星联动」集中管理。收发行为与 1.4.3 一致。
 - 包名 / namespace：`com.atakmap.plugins.aprsfeed`
 - 插件扩展入口：`assets/plugin.xml` → `ApRsIsLifecycle`
 - ATAK 兼容：CIV 5.6.0（SDK：`D:\ATAK\ATAK-CIV-5.6.0-SDK`）
@@ -157,10 +157,10 @@ pwsh -File tools/sign-release.ps1 -InputApk <待签名.apk> -OutApk <输出.apk>
 ./gradlew assembleCivRelease -Dorg.gradle.jvmargs="-Xmx2048m -Datak.proguard.mapping=D:/Doubao/tmp/empty-mapping.txt"
 ```
 
-TPP 提交顺序（当前 1.4.3）：先在 tak.gov 插件门户用上面的 SHA-256 登记证书 / 申请白名单 →
-再把 `release/1.4.3/APRS-IS-Feed-1.4.3-Feed-5.6.0-source-clean.zip` 推进 TPP 源码仓触发云编译 →
+TPP 提交顺序（当前 1.5.3）：先在 tak.gov 插件门户用上面的 SHA-256 登记证书 / 申请白名单 →
+再把 `release/1.5.3/APRS-IS-Feed-1.5.3-Feed-5.6.0-source-clean.zip` 推进 TPP 源码仓触发云编译 →
 拿回 APK 跑一次 `sign-release.ps1` 重签 → 上传 APK 走白名单审核。
-本版源码包与逐项校验见 `release/1.4.3/TPP-校验记录.txt`，发行说明见 `RELEASE-1.4.3.md`。
+本版源码包与逐项校验见 `release/1.5.3/TPP-校验记录.txt`，发行说明见 `RELEASE-1.5.3.md`。
 
 ## 使用说明
 
@@ -254,6 +254,13 @@ CoT 注入 ATAK SA 网络，复用 ATAK↔TakServer 既有连接自动上行；�
 
 | 版本 | 内容 |
 |---|---|
+| 1.5.3 | **卫星过境单守联动完成（三阶段全通）**：阶段一事件桥——覆盖进入 0°/离开 −1.5° + 3s 防抖触发，卫星侧与 APRS 侧双开关（默认关，持久化在 ATAK 宿主 Context）；阶段二命令35 Doppler 写频——ENTER 先发最后一条普通 APRS 信标并等 TX 结束，置 TxGuard 三态（OFF/PREP/ON）全拦截网关/digi/语音/离线消息发射 + 停喂坐标冻结电台 SmartBeacon，再按 `RX=down(1−vr/c)`、`TX=up(1+vr/c)` 每秒写频，EXIT/断流/关开关均全零退出并恢复；阶段三守候期卫星 APRS 定时信标——当前卫星档位 APRS 模式（上行 AFSK + label 含 APRS/DIGIPEATER）时按间隔（默认 60s，可设 15–300s）自动发 `SRC>APRS,RS0ISS:!lat/lon/> ATAK SAT-GUARD`，源呼号严格只用电台 BSS 读回呼号（读不到不发），注释可自定义；ISS 路径 `RS0ISS`。实测 ISS 过境：ENTER 1 / 最后信标 1 / Doppler 516 帧 / 定时卫星信标 35 条 / EXIT 全零恢复，零回退零异常 |
+| 1.5.1 | 卫星信标注释改为可自定义，默认 `ATAK SAT-GUARD`（让人明确是 ATAK 终端发出），清洗为可打印 ASCII ≤40 字符 |
+| 1.5.0 | 新增守候期 APRS 档定时卫星信标（阶段三首版） |
+| 1.4.8 | 阶段二第二步：最后一条普通信标 + TxGuard 发射封锁 |
+| 1.4.7 | 修纯下行星 tx=0 被拦；升级重置保留 MAC/卫星开关白名单；TNC 断线自动重连 |
+| 1.4.5 | 阶段二第一步：命令35 写频进卫星模式（优先命令35、失败回退 scratch），不发信标不 PTT |
+| 1.4.4 | 新增「卫星联动」开关与事件接收器（仅记录 LOG） |
 | 1.4.3 | **电台信道管理进插件 + 主面板信道四宫格**：移植 N76/N75（威诺与外贸 UVPro 同源）私有协议的读/写信道帧，新增独立信道管理页（GBK 中文名不再乱码、180 信道恒列表 + 只显示有数据过滤、接收/发射双频率列、预设 CTCSS/DCS 哑音、主守候/副频道/APRS 数字信道、单守/双守、删除信道、编辑与写入区折叠防误触）；发消息页战术风重设计；主面板遥测区改四宫格（主信道/APRS 信道/副信道/PTT，标题行显示电台呼号，单守时副信道格显示「单守模式」）；顶部三按钮亮边统一；主/副信道格去跳转改**长按 3 秒**切 PTT 发射侧并高亮，APRS 格无动作、单守副信道格点不动；修复首次打开副/APRS 信道格空白、点哑音弹窗闪退、单守点主信道误激活双守、切模式后主页面不马上变化（写操作 + 电台 `EVENT_HT_*` 通知转发刷新，900ms 防抖 / 1.5s 节流）。收发行为与 1.4.1 一致 |
 | 1.4.1 | **网络短信终于能到 + 关显示也报紧急**：①`buildServerFilter` 补 `g/基号*` 组消息过滤（APRS 短消息既没有位置、也不在白名单源站里，只发 `b/`+`r/` 时 aprsc 根本不推）；②删掉读循环里 `!centreValid` 那道闸（无 GPS 时整条数据流被丢光）；③`AprsFeedLineRouter.route(..., allowPositions)`——关「读取服务器数据」只停画台站，网络来的短消息、Mic-E 紧急/优先、SOS/MAYDAY 文本告警照常送达；④收信人判断容忍 `-7`/`-15` 同台站；⑤过滤器改为与上次下发全串比对，改登录呼号/显示呼号也会重下发 
 | 1.3.1 | **修复 Android 12 以下误报「需要附近设备权限」**：`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` 是 API 31 才有的运行时权限，旧代码在 API ≤ 30 上查它恒为 `DENIED`，导致 Android 9 / 10 / 11 用户蓝牙开关和定位都开了、却连不上电台。新增 `BtPerm` 按 `SDK_INT` 分档（≥31 查 `BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN`；≤30 查 `BLUETOOTH` + 设备发现查 `ACCESS_FINE_LOCATION` 与系统定位开关；录音统一查 `RECORD_AUDIO`），提示文案按版本区分（API ≤ 30 不再提「附近的设备」这个不存在的开关），改造 `AprsIsManager.startTnc` / `startVoice` 与 `AprsIsDropDownReceiver.refreshBtDevices`；同日把 release 签名改为读取 `keystore.properties`（发行密钥，缺失回落 demo 密钥），新增 `tools/sign-release.ps1` 一键重签 |

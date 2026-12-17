@@ -52,6 +52,16 @@ public final class AprsIsPrefs {
     public static final String PREF_APRSIS_RF_DOWNLINK = "aprsfeed_rf_downlink";
     /** 把手机 GPS 坐标喂给蓝牙电台（SET_POSITION）：电台自己没定位时也能发带坐标的信标。默认关。 */
     public static final String PREF_APRSIS_FEED_PHONE_GPS = "aprsfeed_feed_phone_gps";
+    /** 卫星联动：与卫星追踪插件联动。默认关；开启后才接收过境/Doppler 事件。 */
+    public static final String PREF_SAT_GUARD = "aprsfeed_sat_guard";
+    /** 阶段二第三步：守候期（卫星 APRS 档）定时发卫星 APRS 信标。默认开。 */
+    public static final String PREF_SAT_BEACON = "aprsfeed_sat_beacon";
+    /** 守候期卫星信标间隔（秒），默认 60，范围 15–300。 */
+    public static final String PREF_SAT_BEACON_INTERVAL = "aprsfeed_sat_beacon_interval_s";
+    /** 卫星信标注释（最后信标 + 守候期卫星信标共用），默认 ATAK SAT-GUARD。 */
+    public static final String PREF_SAT_BEACON_COMMENT = "aprsfeed_sat_beacon_comment";
+    /** 卫星信标注释默认值：让收到的人明确这是 ATAK 终端发的。 */
+    public static final String SAT_BEACON_COMMENT_DEFAULT = "ATAK SAT-GUARD";
     /** 显示 APRS 站点轨迹（把每个站点收到的历次坐标连成线）。默认关：
      *  只有用户自己打开后才开始画，打开之前收到的数据不补画。 */
     public static final String PREF_APRSIS_SHOW_TRACK = "aprsfeed_show_track";
@@ -172,6 +182,17 @@ public final class AprsIsPrefs {
         }
     }
 
+    /**
+     * 升级重置时要保留的关键项：蓝牙电台 MAC 与卫星联动开关。
+     * 阶段二需要反复装机验证，若每次升级都清空这两项，用户就得反复重配蓝牙和重开联动。
+     * 其余设置仍按原设计在升级时恢复默认。
+     */
+    private static boolean keepOnReset(String key) {
+        return PREF_APRSIS_BT_MAC.equals(key) || PREF_SAT_GUARD.equals(key)
+                || PREF_SAT_BEACON.equals(key) || PREF_SAT_BEACON_INTERVAL.equals(key)
+                || PREF_SAT_BEACON_COMMENT.equals(key);
+    }
+
     /** Removes every aprsfeed_ pref (both stores) so the panel falls back to
      *  defaults on next open. Used when a fresh APK install is detected. */
     public static void resetAll() {
@@ -180,7 +201,7 @@ public final class AprsIsPrefs {
             try {
                 java.util.ArrayList<String> rm = new java.util.ArrayList<>();
                 for (java.util.Map.Entry<String, ?> e : d.getAll().entrySet()) {
-                    if (e.getKey().startsWith("aprsfeed_")) {
+                    if (e.getKey().startsWith("aprsfeed_") && !keepOnReset(e.getKey())) {
                         rm.add(e.getKey());
                     }
                 }
@@ -199,7 +220,7 @@ public final class AprsIsPrefs {
             try {
                 java.util.ArrayList<String> rm = new java.util.ArrayList<>();
                 for (java.util.Map.Entry<String, ?> e : p.getAll().entrySet()) {
-                    if (e.getKey().startsWith("aprsfeed_")) {
+                    if (e.getKey().startsWith("aprsfeed_") && !keepOnReset(e.getKey())) {
                         rm.add(e.getKey());
                     }
                 }
@@ -537,6 +558,73 @@ public final class AprsIsPrefs {
 
     public static void setFeedPhoneGps(Context context, boolean on) {
         set(context, PREF_APRSIS_FEED_PHONE_GPS, String.valueOf(on));
+    }
+
+    /** 卫星联动总开关（与卫星追踪插件联动）。默认关。 */
+    public static boolean getSatGuardEnabled(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_SAT_GUARD, "false"));
+    }
+
+    public static void setSatGuardEnabled(Context context, boolean on) {
+        set(context, PREF_SAT_GUARD, String.valueOf(on));
+    }
+
+    /** 守候期定时卫星 APRS 信标开关（仅当前卫星选择的档位为 APRS 模式时生效）。默认开。 */
+    public static boolean getSatBeaconEnabled(Context context) {
+        return Boolean.parseBoolean(get(context, PREF_SAT_BEACON, "true"));
+    }
+
+    public static void setSatBeaconEnabled(Context context, boolean on) {
+        set(context, PREF_SAT_BEACON, String.valueOf(on));
+    }
+
+    /** 守候期卫星信标间隔（秒），默认 60，越界钳到 15–300。 */
+    public static int getSatBeaconIntervalSec(Context context) {
+        int v;
+        try {
+            v = Integer.parseInt(get(context, PREF_SAT_BEACON_INTERVAL, "60").trim());
+        } catch (Throwable t) {
+            v = 60;
+        }
+        if (v < 15) v = 15;
+        if (v > 300) v = 300;
+        return v;
+    }
+
+    public static void setSatBeaconIntervalSec(Context context, int sec) {
+        int v = sec;
+        if (v < 15) v = 15;
+        if (v > 300) v = 300;
+        set(context, PREF_SAT_BEACON_INTERVAL, String.valueOf(v));
+    }
+
+    /**
+     * 卫星信标注释（最后信标 + 守候期卫星信标共用）。
+     * 去控制字符（含换行，会破坏 AX.25 帧/日志）、截到 40 字符；空值回落默认值。
+     */
+    public static String getSatBeaconComment(Context context) {
+        String raw = get(context, PREF_SAT_BEACON_COMMENT, SAT_BEACON_COMMENT_DEFAULT);
+        String clean = sanitizeBeaconComment(raw);
+        return clean.isEmpty() ? SAT_BEACON_COMMENT_DEFAULT : clean;
+    }
+
+    public static void setSatBeaconComment(Context context, String text) {
+        String clean = sanitizeBeaconComment(text);
+        set(context, PREF_SAT_BEACON_COMMENT,
+                clean.isEmpty() ? SAT_BEACON_COMMENT_DEFAULT : clean);
+    }
+
+    /** 清理注释：只保留可打印 ASCII（0x20–0x7E），去首尾空白，最多 40 字符。 */
+    public static String sanitizeBeaconComment(String raw) {
+        if (raw == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < raw.length() && sb.length() < 40; i++) {
+            char c = raw.charAt(i);
+            if (c >= 0x20 && c <= 0x7E) {
+                sb.append(c);
+            }
+        }
+        return sb.toString().trim();
     }
 
     /** APRS 离线消息总开关。默认开：APRS 台站分组里的联系人走电台。 */

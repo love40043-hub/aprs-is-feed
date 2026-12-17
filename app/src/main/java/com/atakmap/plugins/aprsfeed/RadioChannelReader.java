@@ -46,6 +46,10 @@ public final class RadioChannelReader {
     private static final int CMD_SET_POSITION = 32;
     /** 读电台自己的位置（GET_POSITION），暂未使用，留作核对。 */
     private static final int CMD_GET_POSITION = 76;
+    /** 频率模式设参（组2命令35）：写卫星模式 RX/TX/亚音/flags，16 字节载荷。 */
+    private static final int CMD_FREQ_MODE_SET_PAR = 35;
+    /** 卫星信息（组2命令77）：告诉电台跟踪的卫星名与方位/仰角，30 字节载荷。 */
+    private static final int CMD_SET_SATELLITE_INFO = 77;
 
     private static final int EVENT_HT_STATUS_CHANGED = 1;
     private static final int EVENT_HT_CH_CHANGED = 5;
@@ -206,6 +210,17 @@ public final class RadioChannelReader {
     private boolean positionNotifyRegistered;
     /** 只在第一次成功喂坐标时打一行面板 LOG，避免每 15 秒刷屏。 */
     private boolean positionPushLogged;
+
+    // ---- 卫星联动（阶段二）运行状态：只在 pollThread / 调用线程内访问 ----
+    /** 当前是否处于卫星频率模式（命令35 flags 高字节 0x0A）。 */
+    private volatile boolean satModeActive;
+    /** 卫星模式进入前保存的现场，退出时恢复（null 表示没存过）。 */
+    private RadioSettings satSavedSettings;
+    private int satSavedChannelId = -1;
+    /** 频率模式低字节序列：头两次 0x03，之后 0x00（对齐 HTCommander 抓包）。 */
+    private int satUpdateCount;
+    /** 卫星模式写频方式：true=命令35 已成功；false=回退 scratch 信道。 */
+    private volatile boolean satFreqModeOk;
     /** 电台自身已定位（GET_POSITION 读到有效经纬度）→ 不再喂坐标。 */
     private boolean radioHasFix;
     /** 上次查询电台自身定位状态的时刻（每 60 秒查一次，不必每次喂前都查）。 */
@@ -312,6 +327,17 @@ public final class RadioChannelReader {
 
     /** 停止轮询并释放挂起的请求。同时清空「电台自有呼号」，避免拔机后旧值继续判色。 */
     public synchronized void stop() {
+        // 若还停在卫星频率模式，先发全零命令35退出，避免电台卡在卫星界面/自由 VFO。
+        // 这里不能走 sendCommandSync（pollThread 将被停），直接发帧即可，不等 ACK。
+        if (satModeActive) {
+            try {
+                sender.send(createRadioCommand(BASIC_GROUP, CMD_FREQ_MODE_SET_PAR, new byte[16]));
+                Log.i(TAG, "sat mode exit frame sent on stop");
+            } catch (Throwable ignored) {
+            }
+            satModeActive = false;
+            satFreqModeOk = false;
+        }
         running = false;
         String prevCall = lastSelfCall;
         lastSelfCall = "";
@@ -459,7 +485,8 @@ public final class RadioChannelReader {
                 // 这两条也是我们自己发的（SET_POSITION / GET_POSITION），
                 // 不回包时不该被当成「固件回了未实现命令」打 HEX 噪音。
                 || cmd == CMD_SET_POSITION || cmd == CMD_GET_POSITION
-                || cmd == CMD_WRITE_SETTINGS || cmd == CMD_WRITE_RF_CH;
+                || cmd == CMD_WRITE_SETTINGS || cmd == CMD_WRITE_RF_CH
+                || cmd == CMD_FREQ_MODE_SET_PAR || cmd == CMD_SET_SATELLITE_INFO;
     }
 
     /** 同步发送命令并等待回复（2s 超时）。在轮询线程调用。 */
@@ -787,6 +814,186 @@ public final class RadioChannelReader {
             return fallback;
         }
         return primary;
+    }
+
+    // ---------------------------------------------------------------------
+    // 卫星联动（阶段二）：命令35 卫星频率模式 + 回退 scratch 信道
+    // ---------------------------------------------------------------------
+
+    /** 频率 32bit BE：高 2 位调制(0=FM)，低 30 位 Hz。 */
+    private static byte[] freqBytes(double mhz) {
+        int hz = (int) Math.round(mhz * 1_000_000.0) & 0x3FFFFFFF;
+        return new byte[]{
+                (byte) ((hz >>> 24) & 0xFF),
+                (byte) ((hz >>> 16) & 0xFF),
+                (byte) ((hz >>> 8) & 0xFF),
+                (byte) (hz & 0xFF)};
+    }
+
+    /** 亚音 16bit：单位 0.01Hz（88.5Hz→8850），0=无。toneHz 是整数 Hz。 */
+    private static byte[] toneBytes(int toneHz) {
+        int v = toneHz > 0 ? Math.min(65535, Math.round(toneHz * 100.0f)) : 0;
+        return new byte[]{(byte) ((v >>> 8) & 0xFF), (byte) (v & 0xFF)};
+    }
+
+    /**
+     * 组命令35 的 16 字节载荷：RX(4) TX(4) rxTone(2) txTone(2) flags(2) const 0x61A8(2)。
+     * flags 高字节 0x0A = 卫星屏幕开关；低字节进入时 0x03，后续 0x00。
+     */
+    private static byte[] buildFreqModePar(double rxMHz, double txMHz,
+                                           int rxToneHz, int txToneHz, int flagsLow) {
+        byte[] b = new byte[16];
+        byte[] rx = freqBytes(rxMHz);
+        byte[] tx = freqBytes(txMHz);
+        byte[] rxTone = toneBytes(rxToneHz);
+        byte[] txTone = toneBytes(txToneHz);
+        System.arraycopy(rx, 0, b, 0, 4);
+        System.arraycopy(tx, 0, b, 4, 4);
+        System.arraycopy(rxTone, 0, b, 8, 2);
+        System.arraycopy(txTone, 0, b, 10, 2);
+        b[12] = (byte) 0x0A;              // 卫星模式开关（load-bearing）
+        b[13] = (byte) flagsLow;          // 头两帧 0x03，之后 0x00
+        b[14] = (byte) 0x61;
+        b[15] = (byte) 0xA8;
+        return b;
+    }
+
+    /** 退出卫星模式：16 字节全零。 */
+    private static byte[] freqModeStop() {
+        return new byte[16];
+    }
+
+    /**
+     * 进入卫星频率模式。成功置 satModeActive；命令35 失败则回退 scratch 信道写频。
+     * 调用前会保存现场（设置 + 当前信道），退出时恢复。必须在后台线程调用（阻塞）。
+     *
+     * @return 描述结果的文案（供面板 LOG）
+     */
+    public synchronized String enterSatMode(double rxMHz, double txMHz,
+                                            int rxToneHz, int txToneHz) {
+        if (!running) {
+            return "卫星写频失败：电台控制通道未运行";
+        }
+        satUpdateCount = 0;
+        try {
+            // 保存现场（只保存一次）；readActiveChannelId 会抛 InterruptedException，必须在 try 内。
+            if (satSavedSettings == null) {
+                satSavedSettings = readRadioSettings();
+                satSavedChannelId = readActiveChannelId();
+            }
+            CommandReply rep = sendCommandSync(BASIC_GROUP, CMD_FREQ_MODE_SET_PAR,
+                    buildFreqModePar(rxMHz, txMHz, rxToneHz, txToneHz, 0x03));
+            boolean ok = rep != null && rep.status == STATUS_SUCCESS;
+            if (ok) {
+                satModeActive = true;
+                satFreqModeOk = true;
+                satUpdateCount = 1;
+                return String.format(Locale.US,
+                        "卫星模式已激活（命令35）RX=%.6f TX=%.6f MHz", rxMHz, txMHz);
+            }
+            // 命令35 未成功 → 回退 scratch 信道写频
+            return fallbackScratch(rxMHz, txMHz, rxToneHz, txToneHz,
+                    rep == null ? "无响应" : "status=0x" + Integer.toHexString(rep.status));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "卫星写频被中断";
+        }
+    }
+
+    /** 后续 Doppler 更新：命令35 每帧写；失败则改 scratch 信道。后台线程调用。 */
+    public synchronized String updateSatFreq(double rxMHz, double txMHz,
+                                             int rxToneHz, int txToneHz) {
+        if (!running) {
+            return null;
+        }
+        int low = satUpdateCount < 2 ? 0x03 : 0x00;
+        try {
+            if (satFreqModeOk) {
+                CommandReply rep = sendCommandSync(BASIC_GROUP, CMD_FREQ_MODE_SET_PAR,
+                        buildFreqModePar(rxMHz, txMHz, rxToneHz, txToneHz, low));
+                satUpdateCount++;
+                if (rep != null && rep.status == STATUS_SUCCESS) {
+                    return null; // 每帧都打 LOG 会刷屏，只在失败时返回
+                }
+                // 命令35 中途失败 → 转 scratch
+                satFreqModeOk = false;
+                return fallbackScratch(rxMHz, txMHz, rxToneHz, txToneHz,
+                        "更新时命令35失败，转 scratch");
+            }
+            // scratch 模式：直接改写信道频率
+            return fallbackScratch(rxMHz, txMHz, rxToneHz, txToneHz, null);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+    }
+
+    /** scratch 回退：把频率写进当前信道（不切模式），命令35 不可用时用。 */
+    private String fallbackScratch(double rxMHz, double txMHz,
+                                   int rxToneHz, int txToneHz, String why) {
+        if (satSavedChannelId < 0) {
+            return "卫星写频失败：" + (why == null ? "scratch 无现场信道" : why);
+        }
+        ChannelInfo saved = readChannel(satSavedChannelId);
+        Object txTone = txToneHz > 0 ? (double) txToneHz : null;
+        Object rxTone = rxToneHz > 0 ? (double) rxToneHz : null;
+        ChannelSpec spec = new ChannelSpec(
+                saved != null ? saved.name : "SAT",
+                rxMHz, txMHz, txTone, rxTone,
+                saved != null, false, TX_POWER_HIGH, false);
+        WriteResult w = writeChannel(satSavedChannelId, spec);
+        String prefix = why == null ? "" : why + "；";
+        if (w.ok) {
+            satModeActive = true; // 记一个标志，退出时要恢复现场频率
+            return prefix + String.format(Locale.US,
+                    "已回退 scratch 信道写频（CH%d）RX=%.6f TX=%.6f",
+                    satSavedChannelId + 1, rxMHz, txMHz);
+        }
+        return prefix + "scratch 写频失败：" + w.message;
+    }
+
+    /** 退出卫星模式：发全零命令35，并恢复进入前保存的信道频率。后台线程调用。 */
+    public synchronized String exitSatMode() {
+        if (!satModeActive && satSavedSettings == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        try {
+            if (satFreqModeOk) {
+                CommandReply rep = sendCommandSync(BASIC_GROUP, CMD_FREQ_MODE_SET_PAR,
+                        freqModeStop());
+                sb.append(rep != null && rep.status == STATUS_SUCCESS
+                        ? "已退出卫星频率模式（命令35 全零）" : "退出卫星模式无确认");
+            } else if (satSavedChannelId >= 0) {
+                // scratch 模式：把进入前的信道频率写回去
+                ChannelInfo saved = readChannel(satSavedChannelId);
+                if (saved != null && saved.rxFreqMHz > 0) {
+                    ChannelSpec spec = new ChannelSpec(saved.name,
+                            saved.rxFreqMHz, saved.txFreqMHz,
+                            saved.txToneRaw > 0 ? (double) (saved.txToneRaw / 100.0f) : null,
+                            saved.rxToneRaw > 0 ? (double) (saved.rxToneRaw / 100.0f) : null,
+                            true, false, TX_POWER_HIGH, false);
+                    WriteResult w = writeChannel(satSavedChannelId, spec);
+                    sb.append(w.ok ? "已恢复原信道频率" : "恢复原信道失败：" + w.message);
+                } else {
+                    sb.append("原信道无频率记录，跳过恢复");
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            sb.append("退出被中断");
+        }
+        satModeActive = false;
+        satFreqModeOk = false;
+        satSavedSettings = null;
+        satSavedChannelId = -1;
+        satUpdateCount = 0;
+        return sb.toString();
+    }
+
+    /** 当前是否处于卫星频率模式（供 UI/看门狗查询）。 */
+    public boolean isSatModeActive() {
+        return satModeActive;
     }
 
     private WriteResult patchSettings(Integer newA, Integer newB, Integer newVfoX,

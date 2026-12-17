@@ -30,6 +30,7 @@ public final class ApRsIsMapComponent extends DropDownMapComponent {
     private Context pluginContext;
     private MapView mapView;
     private AprsIsManager aprsIsManager;
+    private SatGuardBridge satGuardBridge;
     private AprsIsDropDownReceiver aprsIsDropDownReceiver;
     private Handler iconsetHandler;
     private Runnable iconsetRunnable;
@@ -43,7 +44,14 @@ public final class ApRsIsMapComponent extends DropDownMapComponent {
         // 崩溃兜底：把未捕获异常落到 /sdcard/atak/aprsfeed-crash.txt（只装一次）
         AprsCrashGuard.install(context);
 
+        // 设置统一落在 ATAK 自己的 SharedPreferences；这里先绑定存储 Context，
+        // 保证面板没打开时卫星联动开关也能读到同一份值。
+        AprsIsPrefs.init(view != null ? view.getContext() : context);
         aprsIsManager = new AprsIsManager(context, view);
+        // 卫星过境/多普勒事件常驻接收：跟 aprsIsManager 同生命周期，面板关着也能收。
+        // 只打 LOG，不写频、不发信标、不碰蓝牙/发射机。
+        satGuardBridge = new SatGuardBridge(context, aprsIsManager);
+        satGuardBridge.register(context);
         aprsIsDropDownReceiver = new AprsIsDropDownReceiver(view, context, aprsIsManager);
         AtakBroadcast.DocumentedIntentFilter filter =
                 new AtakBroadcast.DocumentedIntentFilter();
@@ -57,6 +65,10 @@ public final class ApRsIsMapComponent extends DropDownMapComponent {
 
     @Override
     protected void onDestroyImpl(Context context, MapView view) {
+        if (satGuardBridge != null) {
+            satGuardBridge.unregister();
+            satGuardBridge = null;
+        }
         if (aprsIsDropDownReceiver != null) {
             aprsIsDropDownReceiver.dispose();
             aprsIsDropDownReceiver = null;

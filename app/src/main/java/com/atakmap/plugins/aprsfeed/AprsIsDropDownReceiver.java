@@ -96,6 +96,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
     private CheckBox digiCoexistBox;
     private CheckBox cotUplinkBox;
     private CheckBox feedGpsBox;
+    private CheckBox satGuardBox;
     private TextView statusView;
     private Button toggleButton;
     private TextView logView;
@@ -185,6 +186,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         syncFeedGpsBox();
         syncRfDownlinkBox();
         syncReceiveBox();
+        syncSatGuardBox();
         syncBtToggleButton();
         // Restore any buffered LOG lines into the (rebuilt) window — without
         // this the LOG area stays blank until the next live event. If the ring
@@ -1537,6 +1539,66 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         p3.addView(tacticalSwitchRow("把手机 GPS 喂给电台（没定位也能发坐标）", "GPS", feedGpsBox), matchWrap());
         p3.addView(tacticalHint("坐标取 ATAK 蓝点，每 15 秒写一次；电台自己定位后以其 GPS 为准。"), matchWrap());
 
+        p3.addView(tacticalGroup("03 // 卫星联动", "SAT-LINK"), matchWrap());
+        CheckBox satGuard = tacticalCheck("卫星联动（与卫星追踪插件联动）", "SAT-LINK",
+                AprsIsPrefs.getSatGuardEnabled(pluginContext), (b, checked) -> {
+                    AprsIsPrefs.setSatGuardEnabled(pluginContext, checked);
+                    if (manager != null) {
+                        manager.log("[卫星联动] 开关已" + (checked ? "开启：等待卫星追踪插件过境事件"
+                                : "关闭：后续卫星事件将忽略"));
+                    }
+                });
+        satGuardBox = satGuard;
+        addTacticalCheck(p3, satGuard);
+        CheckBox satBeacon = tacticalCheck("守候期自动 APRS 信标（仅卫星选择 APRS 模式时触发）", "SAT-BCN",
+                AprsIsPrefs.getSatBeaconEnabled(pluginContext), (b, checked) -> {
+                    AprsIsPrefs.setSatBeaconEnabled(pluginContext, checked);
+                    if (manager != null) {
+                        manager.log("[卫星联动] 守候期定时卫星信标已" + (checked ? "开启" : "关闭"));
+                    }
+                });
+        addTacticalCheck(p3, satBeacon);
+        final EditText satInterval = new EditText(pluginContext);
+        satInterval.setInputType(InputType.TYPE_CLASS_NUMBER);
+        satInterval.setSingleLine(true);
+        styleTacticalEdit(satInterval);
+        satInterval.setText(String.valueOf(AprsIsPrefs.getSatBeaconIntervalSec(pluginContext)));
+        satInterval.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                String t = s == null ? "" : s.toString().trim();
+                if (t.isEmpty()) return;
+                try {
+                    AprsIsPrefs.setSatBeaconIntervalSec(pluginContext, Integer.parseInt(t));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        });
+        p3.addView(tacticalEditRow("守候期信标间隔（秒，15–300）", "SAT-BCN-INT", satInterval),
+                matchWrap());
+        final EditText satComment = new EditText(pluginContext);
+        satComment.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        satComment.setSingleLine(true);
+        satComment.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(40)});
+        styleTacticalEdit(satComment);
+        satComment.setHint(AprsIsPrefs.SAT_BEACON_COMMENT_DEFAULT);
+        satComment.setText(AprsIsPrefs.getSatBeaconComment(pluginContext));
+        satComment.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                // 空值回落默认 ATAK SAT-GUARD；只接受可打印 ASCII，最多 40 字符。
+                AprsIsPrefs.setSatBeaconComment(pluginContext,
+                        s == null ? "" : s.toString());
+            }
+        });
+        p3.addView(tacticalEditRow("卫星信标注释（默认 ATAK SAT-GUARD，≤40 字符）",
+                "SAT-BCN-CMT", satComment), matchWrap());
+        p3.addView(tacticalHint("需卫星追踪插件侧「APRS连通」也开启才生效；过境先发最后一条普通信标，守候期拦截其它发射，仅卫星选择 APRS 模式时才按间隔发卫星信标（源呼号只用电台 BSS 呼号，读不到不发）。"), matchWrap());
+
         settingPages[3] = p3;
         root.addView(p3, matchWrap());
 
@@ -2265,6 +2327,22 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         rfDownlinkBox.setOnCheckedChangeListener((b, c) -> {
             if (manager != null) {
                 manager.setRfDownlink(c);
+            }
+        });
+    }
+
+    /** Syncs the 「卫星联动」 checkbox with the SAVED setting. */
+    private void syncSatGuardBox() {
+        if (satGuardBox == null) return;
+        boolean checked = AprsIsPrefs.getSatGuardEnabled(pluginContext);
+        if (satGuardBox.isChecked() == checked) return;
+        satGuardBox.setOnCheckedChangeListener(null);
+        satGuardBox.setChecked(checked);
+        satGuardBox.setOnCheckedChangeListener((b, c) -> {
+            AprsIsPrefs.setSatGuardEnabled(pluginContext, c);
+            if (manager != null) {
+                manager.log("[卫星联动] 开关已" + (c ? "开启：等待卫星追踪插件过境事件"
+                        : "关闭：后续卫星事件将忽略"));
             }
         });
     }

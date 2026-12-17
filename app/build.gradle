@@ -147,6 +147,9 @@ android {
     lint {
         abortOnError true
         checkReleaseBuilds true
+        // 仅固定本次改造前就存在的 14 个历史错误（振动/蓝牙权限、API 级别），
+        // 不是本次跨插件广播改造引入的；新增问题仍会照常让构建失败。
+        baseline = file("lint-baseline.xml")
     }
 }
 

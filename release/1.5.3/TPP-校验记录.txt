@@ -1,0 +1,46 @@
+TPP 源码包 1.5.3 校验记录（2026-12-17）
+zip: APRS-IS-Feed-1.5.3-Feed-5.6.0-source-clean.zip  558510 B
+SHA-256: 3a1dd37394e99ac0b86f6d8c03acc72fd220fe8e6e62f5a6ed7108ab5a924770
+顶层目录: APRS-IS-Feed/   打包文件数: 141
+
+版本断言: build.gradle PLUGIN_VERSION = 1.5.3，versionCode 11503；
+          README 当前版本同步 1.5.3；RELEASE-1.5.3.md 在包内。
+          面板页脚版本号动态读 BuildConfig.PLUGIN_VERSION，无硬编码残留。
+
+生成方式: 仓库工作区全量文件（含 1.5.3 联动改动与未跟踪新文件），
+          按 TPP 规范剔除 .git/、build/、.gradle/、.takdev/、app/libs/、
+          release/、local.properties、keystore.properties*、signing/、
+          submission/、test/、根目录历史 zip 与 *.apk/*.jks 后打包；
+          gradlew 打 0100755 权限位。
+
+结构检查（全部通过）:
+  gradlew / gradlew.bat / gradle-wrapper.jar / atak-gradle-takdev.jar 存在
+  build.gradle / settings.gradle / app/src/main/assets/plugin.xml 存在
+  assets/APRS-Symbols-APRSdroid.zip（APRS 图标集）在包内
+  tools/sign-release.ps1 / tools/package-tpp.ps1 在包内
+  SatGuardBridge.java（阶段一二三编排）在包内
+  AprsIsManager / AprsIsPrefs / AprsIsDropDownReceiver / RadioChannelReader 联动改动在包内
+  RELEASE-1.5.3.md 在包内
+  顶层目录唯一 = APRS-IS-Feed；排除项 app/libs/ release/ .git/ .takdev/ 均无残留
+
+包含的本版改动（相对 1.4.3）:
+  - 阶段一事件桥：SatGuardBridge + 卫星联动开关（双开关，持久化 ATAK 宿主 Context）
+  - 阶段二命令35 Doppler 写频：ENTER 发最后普通信标→TxGuard 三态全拦截→写频，
+    RX=down(1−vr/c)/TX=up(1+vr/c)，EXIT/断流全零退出恢复
+  - 阶段三守候期卫星 APRS 定时信标：APRS 档判定、间隔 15–300s 可设、
+    源呼号严格只用电台 BSS、注释可自定义默认 ATAK SAT-GUARD、ISS 路径 RS0ISS
+  - 升级重置白名单保留 bt_mac / aprsfeed_sat_guard / 卫星信标偏好
+
+实机验证（ISS 过境，假负载）:
+  ENTER 1 / 最后信标 1 / Doppler 516 帧 / 定时卫星信标 35 条 / EXIT 全零恢复，
+  无回退、无看门狗、无异常；Doppler 算法与 HTCommander 逐项对比一致。
+
+独立重建编译（本次实测 2026-12-17）:
+  解压到全新目录，只补 app/libs/atak-civ/main.jar + android_keystore + local.properties
+  模拟 TPP 环境，./gradlew assembleCivDebug -PlocalDev=true --offline → BUILD SUCCESSFUL，
+  35 actionable tasks 全部执行。该 APK 仅为验证产物，不是发行包。
+
+提交与签名顺序: tak.gov 插件门户登记证书 SHA-256 / 申请白名单 →
+  本 zip 推进 TPP 源码仓触发云编译 → 拿回 APK 用 tools/sign-release.ps1
+  以发行密钥重签 → 上传 APK 走白名单审核。
+  发行密钥（release-keystore.jks）与 keystore.properties 不入库，本包也不含。

@@ -36,6 +36,17 @@ public final class AprsIsManager {
     private volatile String lastStatus = "stopped";
     private volatile String tncStatus = "TNC stopped";
 
+    // ---- 卫星单守 TxGuard（阶段二第二步）----
+    /** 未守候：用户主动发射照常。 */
+    public static final int TX_GUARD_OFF = 0;
+    /** 已收到过境 ENTER，正准备最后一条信标：拦截用户主动发射，最后信标走专用通道。 */
+    public static final int TX_GUARD_PREP = 1;
+    /** 卫星守候中：所有非卫星发射全拦截。 */
+    public static final int TX_GUARD_ON = 2;
+    private volatile int txGuard = TX_GUARD_OFF;
+    /** 最后信标发出后等待电台 TX 结束（1200baud 一帧约 0.5s，留足 PTT tail）。 */
+    private static final long FINAL_BEACON_TX_WAIT_MS = 2500L;
+
     private final AprsIsClient.Listener clientListener = new AprsIsClient.Listener() {
         @Override
         public void onPosition(AprsIsClient.AprsParserPosition pos) {
@@ -230,6 +241,10 @@ public final class AprsIsManager {
                         new AprsChatBridge.Sender() {
                             @Override
                             public boolean sendKiss(byte[] frame) {
+                                if (isTxGuarded()) {
+                                    appendLog("[TxGuard] 离线消息发射已拦截（卫星单守中）");
+                                    return false;
+                                }
                                 TncBluetoothClient t = tnc;
                                 if (t == null) {
                                     appendLog("离线消息：电台未连接（tnc 为空），无法写入");
@@ -720,6 +735,157 @@ public final class AprsIsManager {
     }
 
     // ---------------------------------------------------------------------
+    // 卫星单守 TxGuard（阶段二第二步）
+    // ---------------------------------------------------------------------
+
+    /**
+     * 是否处于卫星单守发射封锁状态（PREP 或 ON）。
+     * 所有「非卫星」自动发射入口（IS→RF 网关、RF→RF digi、语音 PTT、离线消息、
+     * 固件 SmartBeacon 喂坐标）在广播线程/工作线程都会查这个标志，true 时一律不发。
+     */
+    public boolean isTxGuarded() {
+        return txGuard != TX_GUARD_OFF;
+    }
+
+    public int getTxGuard() {
+        return txGuard;
+    }
+
+    /**
+     * 设置 TxGuard 状态。只在状态真正变化时才做副作用，避免 DOPPLER 每帧刷屏。
+     *
+     * <p>PREP/ON：停止给电台喂手机坐标（否则 N76 固件 SmartBeacon 会在卫星频率上
+     * 继续发普通位置信标）；OFF：恢复喂坐标（跟随「喂 GPS」用户开关）。</p>
+     */
+    public void setTxGuard(int state) {
+        if (txGuard == state) {
+            return;
+        }
+        int prev = txGuard;
+        txGuard = state;
+        Log.i(TAG, "TxGuard " + prev + " -> " + state);
+        if (state != TX_GUARD_OFF) {
+            RadioChannelReader r = channelReader;
+            if (r != null) {
+                r.setPositionPushEnabled(false, null);   // 冻结固件 SmartBeacon 的坐标源
+            }
+            appendLog("[TxGuard] 卫星单守开始：已拦截网关/digi/语音/离线消息发射，暂停固件自动信标"
+                    + (state == TX_GUARD_PREP ? "（准备中）" : ""));
+        } else {
+            RadioChannelReader r = channelReader;
+            if (r != null) {
+                r.setPositionPushEnabled(feedPhoneGps, this::phoneFix);
+            }
+            appendLog("[TxGuard] 卫星单守结束：已恢复正常 APRS 发射");
+        }
+    }
+
+    /**
+     * 卫星模式专用呼号：只认电台 BSS 读回的自有呼号（含 SSID），
+     * 不回退到插件面板登录呼号或 ATAK 呼号。读不到/占位符返回空串。
+     */
+    public String radioStationId() {
+        return AprsStationId.resolve(lastRadioCall, "", "");
+    }
+
+    /**
+     * 进入卫星模式前，在普通 APRS 信道发最后一条位置信标。
+     *
+     * <p>走与网关下行相同的 KISS 出口（{@link TncBluetoothClient#sendRawBytes}），
+     * 这是电台在 KISS TNC 模式下真正会 PTT 发射的唯一通道。发信标时 TxGuard 处于
+     * PREP：其它入口已被拦，但本方法直连底层发送，不查 isTxGuarded，保证这条能发出。</p>
+     *
+     * <p>源呼号严格只用电台 BSS 呼号（{@link #radioStationId()}），读不到就不发，
+     * 绝不使用登录呼号/ATAK 呼号顶替。</p>
+     *
+     * @return true 已成功写入电台；false 电台未连接/无电台呼号/无定位或编码失败。
+     */
+    public boolean sendFinalAprsBeacon() {
+        TncBluetoothClient t = tnc;
+        if (t == null || !t.isConnected()) {
+            appendLog("[TxGuard] 最后信标未发：电台未连接");
+            return false;
+        }
+        String src = radioStationId();                      // 严格只用电台 BSS 呼号
+        if (src.isEmpty()) {
+            appendLog("[TxGuard] 最后信标未发：未读回电台呼号（不使用登录/ATAK 呼号）");
+            return false;
+        }
+        double[] fix = phoneFix();                          // ATAK 蓝箭头位置
+        if (fix == null) {
+            appendLog("[TxGuard] 最后信标未发：ATAK 无有效定位");
+            return false;
+        }
+        char symTable = '/';                                // 主符号表
+        char symCode = '>';                                 // 车（移动台）
+        String comment = AprsIsPrefs.getSatBeaconComment(context);   // 默认 ATAK SAT-GUARD
+        // 位置报告：SRC>APRS:!/DDMM.mmN/DDDMM.mmE>sym <comment>
+        String line = src + ">APRS:!" + formatLat(fix[0]) + "/" + formatLon(fix[1])
+                + symTable + symCode + " " + comment;
+        byte[] frame = com.atakmap.plugins.aprsfeed.ax25.KissEncoder.encode(line);
+        if (frame == null) {
+            appendLog("[TxGuard] 最后信标未发：报文编码失败");
+            return false;
+        }
+        boolean ok = t.sendRawBytes(frame);
+        appendLog(ok ? "[TxGuard] 已发最后一条普通 APRS 信标 → " + line
+                : "[TxGuard] 最后信标写入电台失败：" + t.getLastWriteError());
+        return ok;
+    }
+
+    /**
+     * 阶段二第三步：守候期在卫星上行频率上发一条卫星 APRS 位置信标。
+     *
+     * <p>由 SatGuardBridge 的定时器在 TxGuard ON 时调用；与最后信标一样直连底层
+     * KISS 出口（不走会被拦截的上层入口）。源呼号同样严格只用电台 BSS 呼号。</p>
+     *
+     * @param path 卫星 digipeater 路径（如 ISS 的 {@code RS0ISS}）；为空则直连
+     * @return true 已成功写入电台。
+     */
+    public boolean sendSatAprsBeacon(String path) {
+        TncBluetoothClient t = tnc;
+        if (t == null || !t.isConnected()) {
+            appendLog("[SatBeacon] 卫星信标未发：电台未连接");
+            return false;
+        }
+        String src = radioStationId();                      // 严格只用电台 BSS 呼号
+        if (src.isEmpty()) {
+            appendLog("[SatBeacon] 卫星信标未发：未读回电台呼号（不使用登录/ATAK 呼号）");
+            return false;
+        }
+        double[] fix = phoneFix();
+        if (fix == null) {
+            appendLog("[SatBeacon] 卫星信标未发：ATAK 无有效定位");
+            return false;
+        }
+        String dst = "APRS";
+        if (path != null && !path.trim().isEmpty()) {
+            dst = dst + "," + path.trim();
+        }
+        // 位置报告：SRC>APRS[,DIGI]:!/DDMM.mmN/DDDMM.mmE/> <comment>
+        String line = src + ">" + dst + ":!" + formatLat(fix[0]) + "/" + formatLon(fix[1])
+                + "/> " + AprsIsPrefs.getSatBeaconComment(context);
+        byte[] frame = com.atakmap.plugins.aprsfeed.ax25.KissEncoder.encode(line);
+        if (frame == null) {
+            appendLog("[SatBeacon] 卫星信标未发：报文编码失败");
+            return false;
+        }
+        boolean ok = t.sendRawBytes(frame);
+        appendLog(ok ? "[SatBeacon] 已发卫星 APRS 信标 → " + line
+                : "[SatBeacon] 卫星信标写入电台失败：" + t.getLastWriteError());
+        return ok;
+    }
+
+    /** 等待最后信标发射结束（同步阻塞，必须在写频后台线程调用，不占 UI）。 */
+    public void waitFinalBeaconTxDone() {
+        try {
+            Thread.sleep(FINAL_BEACON_TX_WAIT_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    // ---------------------------------------------------------------------
     // Bluetooth TNC (radio) source
     // ---------------------------------------------------------------------
 
@@ -940,7 +1106,9 @@ public final class AprsIsManager {
         r.setCallsignListener(this::onSelfRadioCall);
         r.setDiagListener(this::appendLog);   // 读呼号失败/回包异常直接进面板 LOG
         // 把手机（ATAK 自身）坐标喂给电台：电台自己没 GPS 定位时，信标里也能带经纬度。
-        r.setPositionPushEnabled(feedPhoneGps, this::phoneFix);
+        // 卫星单守期间禁止重启喂坐标——否则 TNC 重连会绕过 TxGuard，让固件 SmartBeacon
+        // 在卫星频率上继续发普通 APRS 信标。
+        r.setPositionPushEnabled(feedPhoneGps && !isTxGuarded(), this::phoneFix);
         r.start();
         appendLog(">>> 信道读取启动（威诺私有协议）");
     }
@@ -1260,6 +1428,9 @@ public final class AprsIsManager {
 
     /** IS 台站 → 电台发射（双向网关）。网络读线程调用；sendRawBytes 内部已串行化。 */
     private void relayIsToRf(AprsIsClient.AprsParserPosition pos) {
+        if (isTxGuarded()) {
+            return; // 卫星单守：IS→RF 网关发射全部拦截
+        }
         VoiceGateway v = voice;
         if (v != null && v.isTransmitting()) {
             return; // PTT 优先，语音发射期间不占用发射机
@@ -1437,6 +1608,9 @@ public final class AprsIsManager {
      * in progress — the radio has a single transmitter.
      */
     private String relayDigi(String line) {
+        if (isTxGuarded()) {
+            return null; // 卫星单守：RF→RF 中继发射全部拦截
+        }
         AprsDigi d = digi;
         if (d == null || !d.isEnabled()) {
             return null;
@@ -1567,6 +1741,10 @@ public final class AprsIsManager {
 
     /** Main-panel PTT: hold to transmit (mic → Bluetooth → radio). */
     public void pttPress() {
+        if (isTxGuarded()) {
+            appendLog("[TxGuard] 语音 PTT 已拦截（卫星单守中）");
+            return;
+        }
         if (voice != null && audioClient != null && audioClient.isRunning()) {
             voice.press();
             appendLog("PTT 按住 — 发射中");
