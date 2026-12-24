@@ -4,7 +4,7 @@
 - 兼容：ATAK-CIV 5.6.0
 - 包名：`com.atakmap.plugins.aprsfeed`
 - TPP 源码包：`release/1.5.3/APRS-IS-Feed-1.5.3-Feed-5.6.0-source-clean.zip`
-- 配套：ATAK 卫星追踪插件 1.2.9（两插件需同时开启联动开关）
+- 配套：ATAK 卫星追踪插件 1.2.14（1.2.9 起事件协议兼容；1.2.12+ 改为手动激活卫星模式，两插件需同时开启联动开关）
 
 ## 本版主题
 
