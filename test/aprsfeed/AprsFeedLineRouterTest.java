@@ -44,26 +44,26 @@ public class AprsFeedLineRouterTest {
     public static void main(String[] args) {
         // 1) Non-standard SSID suffix routed verbatim
         Rec r1 = new Rec();
-        AprsFeedLineRouter.route("BG6ABC-A>APRS,TCPIP*:!3107.65N/12131.00E-",
+        AprsFeedLineRouter.route("N0ABC-A>APRS,TCPIP*:!3107.65N/12131.00E-",
                 new AprsIsFilter(Collections.emptyList()), r1);
         check("non-standard suffix emitted", r1.positions == 1, true);
-        check("raw call kept", "BG6ABC-A".equals(r1.lastCall), true);
+        check("raw call kept", "N0ABC-A".equals(r1.lastCall), true);
 
         // 2) Base call filter matches every SSID suffix
         Rec r2 = new Rec();
-        AprsFeedLineRouter.route("BG6ABC-9>APRS,TCPIP*:!3107.65N/12131.00E-",
-                new AprsIsFilter(Arrays.asList("BG6ABC")), r2);
+        AprsFeedLineRouter.route("N0ABC-9>APRS,TCPIP*:!3107.65N/12131.00E-",
+                new AprsIsFilter(Arrays.asList("N0ABC")), r2);
         check("base filter passes suffix -9", r2.positions == 1, true);
 
         // 3) Unrelated filter rejects
         Rec r3 = new Rec();
-        AprsFeedLineRouter.route("BG6ABC-9>APRS,TCPIP*:!3107.65N/12131.00E-",
-                new AprsIsFilter(Arrays.asList("BG6XYZ")), r3);
+        AprsFeedLineRouter.route("N0ABC-9>APRS,TCPIP*:!3107.65N/12131.00E-",
+                new AprsIsFilter(Arrays.asList("N0QRS")), r3);
         check("other call rejected", r3.positions == 0, true);
 
         // 4) Non-position lines do not emit
         Rec r4 = new Rec();
-        AprsFeedLineRouter.route("BG6ABC>APRS,TCPIP*::BG6XYZ-1 :hello",
+        AprsFeedLineRouter.route("N0ABC>APRS,TCPIP*::N0QRS-1 :hello",
                 new AprsIsFilter(Collections.emptyList()), r4);
         check("message line rejected", r4.positions == 0, true);
 

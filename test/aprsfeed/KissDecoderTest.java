@@ -114,30 +114,30 @@ public class KissDecoderTest {
     }
 
     public static void main(String[] args) {
-        // 1) Basic frame: BG6ABC-9 > APRS, info = position
-        byte[] ax1 = ax25Frame("APRS", 0, "BG6ABC", 9, null, null,
+        // 1) Basic frame: N0ABC-9 > APRS, info = position
+        byte[] ax1 = ax25Frame("APRS", 0, "N0ABC", 9, null, null,
                 "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         List<String> lines1 = feedChunked(new KissDecoder(), kissFrame(ax1), 512);
         check("basic frame decoded", lines1.size() == 1, true);
         if (lines1.size() == 1) {
             check("basic line content",
-                    lines1.get(0).equals("BG6ABC-9>APRS:!3107.65N/12131.00E-"), true);
+                    lines1.get(0).equals("N0ABC-9>APRS:!3107.65N/12131.00E-"), true);
         }
 
         // 2) With digipeater: WIDE1-1 (used marker *)
-        byte[] ax2 = ax25Frame("APRS", 0, "BG6ABC", 0,
+        byte[] ax2 = ax25Frame("APRS", 0, "N0ABC", 0,
                 new String[]{"WIDE1"}, new int[]{1},
                 "!3443.50N/11824.50W#".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         List<String> lines2 = feedChunked(new KissDecoder(), kissFrame(ax2), 512);
         check("digi frame decoded", lines2.size() == 1, true);
         if (lines2.size() == 1) {
             check("digi line content",
-                    lines2.get(0).equals("BG6ABC>APRS,WIDE1-1*:!3443.50N/11824.50W#"), true);
+                    lines2.get(0).equals("N0ABC>APRS,WIDE1-1*:!3443.50N/11824.50W#"), true);
         }
 
         // 3) FESC escaping: payload containing 0xDB must round-trip
         byte[] info3 = new byte[]{'A', 'B', 'C', (byte) 0xDB, 'D', 'E', 'F'};
-        byte[] ax3 = ax25Frame("APRS", 0, "BG6ABC", 0, null, null, info3);
+        byte[] ax3 = ax25Frame("APRS", 0, "N0ABC", 0, null, null, info3);
         List<String> lines3 = feedChunked(new KissDecoder(), kissFrame(ax3), 512);
         check("escaped frame decoded", lines3.size() == 1, true);
         if (lines3.size() == 1) {
@@ -146,13 +146,13 @@ public class KissDecoderTest {
         }
 
         // 4) Streaming: split the same frame into 3-byte chunks
-        byte[] ax4 = ax25Frame("APRS", 0, "BG6ABC", 9, null, null,
+        byte[] ax4 = ax25Frame("APRS", 0, "N0ABC", 9, null, null,
                 "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         List<String> lines4 = feedChunked(new KissDecoder(), kissFrame(ax4), 3);
         check("chunked feed decoded", lines4.size() == 1, true);
         if (lines4.size() == 1) {
             check("chunked line content",
-                    lines4.get(0).equals("BG6ABC-9>APRS:!3107.65N/12131.00E-"), true);
+                    lines4.get(0).equals("N0ABC-9>APRS:!3107.65N/12131.00E-"), true);
         }
 
         // 5) Non-data KISS command frames are ignored (e.g. TXDELAY command 0x01)
@@ -165,7 +165,7 @@ public class KissDecoderTest {
         check("command frame ignored", lines5.isEmpty(), true);
 
         // 6) Non-UI AX.25 control byte is ignored (I-frame 0x61)
-        byte[] ax6 = ax25Frame("APRS", 0, "BG6ABC", 0, null, null,
+        byte[] ax6 = ax25Frame("APRS", 0, "N0ABC", 0, null, null,
                 "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         // Address field = dst(7) + src(7) = 14 bytes → control byte sits at index 14
         ax6[14] = (byte) 0x61; // I-frame control, not UI
@@ -173,31 +173,31 @@ public class KissDecoderTest {
         check("non-UI frame ignored", lines6.isEmpty(), true);
 
         // 6b) UI with poll/final (0x13) must still decode — some TNCs send this
-        byte[] ax6b = ax25Frame("APRS", 0, "BG6ABC", 0, null, null,
+        byte[] ax6b = ax25Frame("APRS", 0, "N0ABC", 0, null, null,
                 "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         ax6b[14] = (byte) 0x13;
         List<String> lines6b = feedChunked(new KissDecoder(), kissFrame(ax6b), 512);
         check("UI+PF frame decoded", lines6b.size() == 1, true);
         if (lines6b.size() == 1) {
             check("UI+PF line content",
-                    lines6b.get(0).equals("BG6ABC>APRS:!3107.65N/12131.00E-"), true);
+                    lines6b.get(0).equals("N0ABC>APRS:!3107.65N/12131.00E-"), true);
         }
 
         // 6c) PID 0x00 (no layer-3) must still decode — APRS uses 0xF0 but TNCs vary
-        byte[] ax6c = ax25Frame("APRS", 0, "BG6ABC", 0, null, null,
+        byte[] ax6c = ax25Frame("APRS", 0, "N0ABC", 0, null, null,
                 "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         ax6c[15] = (byte) 0x00; // PID byte
         List<String> lines6c = feedChunked(new KissDecoder(), kissFrame(ax6c), 512);
         check("PID 0x00 frame decoded", lines6c.size() == 1, true);
         if (lines6c.size() == 1) {
             check("PID 0x00 line content",
-                    lines6c.get(0).equals("BG6ABC>APRS:!3107.65N/12131.00E-"), true);
+                    lines6c.get(0).equals("N0ABC>APRS:!3107.65N/12131.00E-"), true);
         }
 
         // 7) Multi-frame stream in one feed call
-        byte[] ax7a = ax25Frame("APRS", 0, "BG6AAA", 0, null, null,
+        byte[] ax7a = ax25Frame("APRS", 0, "N0AAA", 0, null, null,
                 "!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
-        byte[] ax7b = ax25Frame("APRS", 0, "BG6BBB", 1, null, null,
+        byte[] ax7b = ax25Frame("APRS", 0, "N0BBB", 1, null, null,
                 "!3443.50N/11824.50W#".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
         ByteArrayOutputStream multi = new ByteArrayOutputStream();
         multi.writeBytes(kissFrame(ax7a));
@@ -205,14 +205,14 @@ public class KissDecoderTest {
         List<String> lines7 = feedChunked(new KissDecoder(), multi.toByteArray(), 512);
         check("multi-frame decoded", lines7.size() == 2, true);
         if (lines7.size() == 2) {
-            check("multi frame1", lines7.get(0).equals("BG6AAA>APRS:!3107.65N/12131.00E-"), true);
-            check("multi frame2", lines7.get(1).equals("BG6BBB-1>APRS:!3443.50N/11824.50W#"), true);
+            check("multi frame1", lines7.get(0).equals("N0AAA>APRS:!3107.65N/12131.00E-"), true);
+            check("multi frame2", lines7.get(1).equals("N0BBB-1>APRS:!3443.50N/11824.50W#"), true);
         }
 
         // 8) VGC / UV-Pro (VR-N76) bit layout — SSID in bits 1-4, last in bit 0
         byte[] uv1 = new ByteArrayOutputStream() {{
             writeBytes(addrBlockUVPro("APRS", 0, false));
-            writeBytes(addrBlockUVPro("BG6ABC", 9, true));
+            writeBytes(addrBlockUVPro("N0ABC", 9, true));
             write(0x03);
             write(0xF0);
             writeBytes("!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
@@ -221,13 +221,13 @@ public class KissDecoderTest {
         check("UV-Pro layout frame decoded", lines8.size() == 1, true);
         if (lines8.size() == 1) {
             check("UV-Pro line content",
-                    lines8.get(0).equals("BG6ABC-9>APRS:!3107.65N/12131.00E-"), true);
+                    lines8.get(0).equals("N0ABC-9>APRS:!3107.65N/12131.00E-"), true);
         }
 
         // 8b) UV-Pro layout with digipeater
         byte[] uv2 = new ByteArrayOutputStream() {{
             writeBytes(addrBlockUVPro("APRS", 0, false));
-            writeBytes(addrBlockUVPro("BG6ABC", 0, false));
+            writeBytes(addrBlockUVPro("N0ABC", 0, false));
             writeBytes(addrBlockUVPro("WIDE1", 1, true));
             write(0x03);
             write(0xF0);
@@ -237,13 +237,13 @@ public class KissDecoderTest {
         check("UV-Pro digi frame decoded", lines8b.size() == 1, true);
         if (lines8b.size() == 1) {
             check("UV-Pro digi line content",
-                    lines8b.get(0).equals("BG6ABC>APRS,WIDE1-1:!3443.50N/11824.50W#"), true);
+                    lines8b.get(0).equals("N0ABC>APRS,WIDE1-1:!3443.50N/11824.50W#"), true);
         }
 
         // 8c) UV-Pro layout with odd SSID — must not be mistaken for a digi boundary
         byte[] uv3 = new ByteArrayOutputStream() {{
             writeBytes(addrBlockUVPro("APRS", 0, false));
-            writeBytes(addrBlockUVPro("BG6ABC", 3, true));
+            writeBytes(addrBlockUVPro("N0ABC", 3, true));
             write(0x03);
             write(0xF0);
             writeBytes("!3107.65N/12131.00E-".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
@@ -252,7 +252,7 @@ public class KissDecoderTest {
         check("UV-Pro odd-SSID frame decoded", lines8c.size() == 1, true);
         if (lines8c.size() == 1) {
             check("UV-Pro odd-SSID content",
-                    lines8c.get(0).equals("BG6ABC-3>APRS:!3107.65N/12131.00E-"), true);
+                    lines8c.get(0).equals("N0ABC-3>APRS:!3107.65N/12131.00E-"), true);
         }
 
         System.out.println("KissDecoderTest " + (failures == 0 ? "ALL PASS" : failures + " FAIL"));

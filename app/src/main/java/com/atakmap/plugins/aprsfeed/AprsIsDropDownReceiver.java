@@ -1315,7 +1315,7 @@ public class AprsIsDropDownReceiver extends DropDownReceiver
         autoSave(filterField, AprsIsPrefs::setFilterCalls);
         styleTacticalEdit(filterField);
         p1.addView(tacticalEditRow("显示呼号（逗号分隔）", "CALLSIGN", filterField), matchWrap());
-        p1.addView(tacticalHint("BG6ABC = 基呼 + 全部后缀 · BG6ABC-9 = 仅该后缀 · 留空 = 全部"), matchWrap());
+        p1.addView(tacticalHint("N0ABC = 基呼 + 全部后缀 · N0ABC-9 = 仅该后缀 · 留空 = 全部"), matchWrap());
 
         hideApfmBox = new CheckBox(pluginContext);
         hideApfmBox.setOnCheckedChangeListener((b, checked) -> {

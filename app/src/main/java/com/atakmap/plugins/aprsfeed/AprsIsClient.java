@@ -62,7 +62,7 @@ public final class AprsIsClient {
 
     /** Lightweight position carrier (decoupled from map code). */
     public static final class AprsParserPosition {
-        public final String sourceCall;      // e.g. BG6ABC-9
+        public final String sourceCall;      // e.g. N0ABC-9
         public final double latitude;
         public final double longitude;
         public final char symbolTable;

@@ -9,9 +9,9 @@ import java.util.Locale;
  *
  * <p>Matching semantics follow the user's filter entry exactly:</p>
  * <ul>
- *   <li>{@code BG6ABC} — matches the base call and every SSID suffix ({@code BG6ABC-0..15}).</li>
- *   <li>{@code BG6ABC-9} — matches only that exact call + suffix.</li>
- *   <li>Multiple entries are comma separated: {@code BG6ABC, BG7XYZ-5}.</li>
+ *   <li>{@code N0ABC} — matches the base call and every SSID suffix ({@code N0ABC-0..15}).</li>
+ *   <li>{@code N0ABC-9} — matches only that exact call + suffix.</li>
+ *   <li>Multiple entries are comma separated: {@code N0ABC, N0XYZ-5}.</li>
  * </ul>
  *
  * <p>The same rules drive the server-side APRS-IS filter expression (see
@@ -56,7 +56,7 @@ public final class AprsIsFilter {
     }
 
     /**
-     * @param sourceCall TNC2 source callsign, e.g. {@code BG6ABC-9} or {@code BG6ABC}
+     * @param sourceCall TNC2 source callsign, e.g. {@code N0ABC-9} or {@code N0ABC}
      * @return true when the station passes the configured filter (empty filter = pass all)
      */
     public boolean matches(String sourceCall) {

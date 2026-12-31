@@ -166,7 +166,7 @@ public final class AprsDigi {
         return i >= 0 ? s.substring(0, i) : s;
     }
 
-    /** Match on the base call, so {@code BG6ABC-9} also matches {@code BG6ABC}. */
+    /** Match on the base call, so {@code N0ABC-9} also matches {@code N0ABC}. */
     private boolean matchesOwn(String call) {
         String c = call;
         int dash = c.indexOf('-');

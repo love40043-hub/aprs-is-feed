@@ -46,7 +46,7 @@ public final class AprsCotInjector {
     /**
      * 注入一条 RF 信标到 ATAK SA 网络。
      *
-     * @param sourceCall 完整呼号（含 SSID 后缀，如 {@code BG6ABC-9}）
+     * @param sourceCall 完整呼号（含 SSID 后缀，如 {@code N0ABC-9}）
      * @param lat        纬度
      * @param lon        经度
      * @param timeMillis 信标时间（epoch millis）

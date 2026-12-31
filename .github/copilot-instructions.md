@@ -30,8 +30,11 @@ Do not reference files that are not in this repository (there is no `AGENTS.md`,
 - Keep the ATAK mapping / fingerprint setup. The release build signs with the
   developer's own keystore (`keystore.properties`), falling back to the SDK demo
   keystore only for local/CI debug builds.
-- Keep UI text/log samples on fictional callsigns (e.g. `N0ABC`); do not hardcode a
-  real operator callsign into source or docs.
+- Keep UI text/log samples on fictional callsigns (e.g. `N0ABC`, `N0XYZ`); never put any
+  real amateur callsign (Chinese format `B[A-Z][0-9][A-Z]{3}`, with or without SSID) into
+  source, resources, tests, docs or commit messages.
+- Gradle task `checkNoRealCallsigns` runs on `preBuild` and `tools/package-tpp.ps1`
+  refuses to build a TPP source zip if such a callsign is found.
 - The `g/` group-message filter, the no-GPS path, and emergency/SOS delivery must keep
   working when "read server data" is off (see `RELEASE-1.4.1.md`). Do not reintroduce
   the `continue` gates that were removed in 1.4.1.

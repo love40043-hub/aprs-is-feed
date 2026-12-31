@@ -727,7 +727,7 @@ public final class AprsIsPrefs {
 
     /**
      * Normalize a callsign to its base (strip {@code -SSID}) for prefix matching.
-     * {@code BG6ABC-9} → {@code BG6ABC}.
+     * {@code N0ABC-9} → {@code N0ABC}.
      */
     public static String normalizeBase(String callsign) {
         if (callsign == null) {
