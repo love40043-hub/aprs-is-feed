@@ -55,7 +55,7 @@ public final class AprsStationId {
     }
 
     /**
-     * 去掉 SSID 的主体（{@code BG6KYT-15 → BG6KYT}）。
+     * 去掉 SSID 的主体（{@code N0CALL-15 → N0CALL}）。
      *
      * <p>收消息时用：对端可能发给 {@code -7}（电台地址）也可能发给 {@code -15}
      * （网络地址），只要主体相同就该收下，不能因为 SSID 不同就丢掉。</p>

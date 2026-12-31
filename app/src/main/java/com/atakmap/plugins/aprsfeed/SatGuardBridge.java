@@ -33,9 +33,9 @@ public final class SatGuardBridge {
 
     private static final String TAG = "APRSFeed.SatGuard";
 
-    private static final String ACTION_ENTER = "com.bg6kyt.sattracker.ENTER_SAT_GUARD_PREP";
-    private static final String ACTION_DOPPLER = "com.bg6kyt.sattracker.SAT_DOPPLER";
-    private static final String ACTION_EXIT = "com.bg6kyt.sattracker.EXIT_SAT_GUARD";
+    private static final String ACTION_ENTER = "com.atakmap.plugins.sattracker.ENTER_SAT_GUARD_PREP";
+    private static final String ACTION_DOPPLER = "com.atakmap.plugins.sattracker.SAT_DOPPLER";
+    private static final String ACTION_EXIT = "com.atakmap.plugins.sattracker.EXIT_SAT_GUARD";
 
     private static final String EXTRA_REQUEST_ID = "requestId";
     private static final String EXTRA_CATNUM = "catnum";

@@ -3,5 +3,5 @@ zip: APRS-IS-Feed-1.4.1-Feed-5.6.0-source-clean.zip  773882 B
 SHA-256: 6e7b289417f98b2379ce0e5bc0589e61d8395a3638bf15f21db0b72a8a95e87a
 环境: 解压到全新目录，只补 app/libs/atak-civ/main.jar + 测试 keystore 模拟 TPP
 结果: BUILD SUCCESSFUL 1m26s; versionCode 11401; versionName 1.4.1 (tpc) - [5.6.0]; APK 535,567 B
-检查: assets 含 APRS-Symbols-APRSdroid.zip + plugin.xml; dex BG6KYT=0 N0ABC=5 AX.25=0
+检查: assets 含 APRS-Symbols-APRSdroid.zip + plugin.xml; dex 真实呼号=0 N0ABC=5 AX.25=0
 差异: 与本机签名包 535,643 B 差 76 B，仅因无 .git 时 vcs 标签为 tpc

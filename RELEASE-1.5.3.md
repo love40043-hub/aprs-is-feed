@@ -38,7 +38,7 @@
 - 实机 ISS（catnum 25544，`Mode U APRS test` 437.825/437.825）过境全程（假负载）：
   - 09:54:56 ENTER → TxGuard 0→1 → 最后普通信标 1 条。
   - 09:54:59 TxGuard 1→2 → 命令35 写频 RX=437.832204 / TX=437.817796 MHz。
-  - 守候期卫星信标 35 条（15s 间隔，09:55:04–10:03:36），报文 `BG6KYT-7>APRS,RS0ISS:.../> ATAK SAT-GUARD`。
+  - 守候期卫星信标 35 条（15s 间隔，09:55:04–10:03:36），报文 `N0CALL-7>APRS,RS0ISS:.../> ATAK SAT-GUARD`。
   - 10:03:38 EXIT → 10:03:39 命令35 全零退出 + TxGuard 回 OFF + 定时器停止。
   - Doppler 516 帧零丢失，无回退 / 看门狗 / 异常。
 - Doppler 算法与 HTCommander 逐项对比一致（公式、光速、vr 符号、ECEF 速度投影含 ω×r 修正）。

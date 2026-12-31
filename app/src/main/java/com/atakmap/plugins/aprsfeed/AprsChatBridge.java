@@ -1358,7 +1358,7 @@ public final class AprsChatBridge {
         ui.post(() -> handleAprsMessage(f, t, x, mid, net));
     }
 
-    /** 两个地址是否是「同一个台站的不同 SSID」（BG6KYT-7 与 BG6KYT-15 算同一个）。 */
+    /** 两个地址是否是「同一个台站的不同 SSID」（N0CALL-7 与 N0CALL-15 算同一个）。 */
     private static boolean aprSameStation(String a, String b) {
         if (a == null || b == null) {
             return false;

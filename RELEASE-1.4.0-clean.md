@@ -31,7 +31,7 @@
 - `zipalign -c 4` exit 0；`apksigner verify` exit 0。
 - `aapt2 dump badging`：`versionCode='11400'`、`versionName='1.4.0 (9eab0ec9) - [5.6.0]'`。
 - APK 535,119 字节，SHA-256 `c7aa41cd570e51329c685fb3877e15fe6bc11ce1a438e0fb6b7c44809b044998`。
-- dex 反查：`AX.25 链路自检`、`实验：AX.25 承载 CoT`、`BG6KYT`、`BH6IDD` 均为 0 处；
+- dex 反查：`AX.25 链路自检`、`实验：AX.25 承载 CoT` 及真实呼号均为 0 处；
   `N0ABC` 5 处（新示例呼号）；
   `发消息`、`返回主面板`、`发送 APRS 短消息`、`打开与目标呼号的会话` 各 1 处；
   `库轮询`(2)、`聊天库轮询已就绪`(1)、`aprsfeed-is-tx`(1)、`网络 ↑ 发送中`(1) 均在 —— 该留的留、该删的删。

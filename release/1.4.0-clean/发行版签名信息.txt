@@ -6,7 +6,7 @@
 适用 ATAK       ATAK-CIV 5.6.0（minSdk 21 / targetSdk 34）
 产物            ATAK-Plugin-APRSFeed-1.6.3-civ-release.apk
 
-证书主体        CN=BG6KYT, OU=APRS-IS Feed Plugin, O=love40043-hub, L=Zhengzhou, ST=Henan, C=CN
+证书主体        CN=<redacted>, OU=APRS-IS Feed Plugin, O=love40043-hub, L=Zhengzhou, ST=Henan, C=CN
 密钥库          D:\Doubao\APRS-IS-Feed-keys\release-keystore.jks（PKCS12，别名 aprsfeed，RSA 3072，10000 天）
 指纹口令        见仓库根 keystore.properties（不入库；请与 jks 一起离线备份）
 
