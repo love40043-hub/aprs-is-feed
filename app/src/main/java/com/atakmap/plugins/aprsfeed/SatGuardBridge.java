@@ -49,6 +49,11 @@ public final class SatGuardBridge {
     private static final String EXTRA_TX_MHZ = "txMHz";
     private static final String EXTRA_RANGE_RATE = "rangeRateKmS";
     private static final String EXTRA_REASON = "reason";
+    /** 电台卫星屏（命令77）字段：随 DOPPLER 每秒推来。 */
+    private static final String EXTRA_AZ_DEG = "azDeg";
+    private static final String EXTRA_RANGE_KM = "rangeKm";
+    private static final String EXTRA_SAT_ALT_KM = "satAltKm";
+    private static final String EXTRA_NEXT_AOS_SEC = "nextAosSec";
 
     /** 守候中超过这个时间没收到 SAT_DOPPLER 视为事件断流 → 退出卫星模式恢复现场。 */
     private static final long STALL_MS = 15000L;
@@ -106,6 +111,16 @@ public final class SatGuardBridge {
     // 当前档的亚音（Hz），从 ENTER 的 profileJson 解析；DOPPLER 事件本身不带亚音。
     private volatile int rxToneHz;
     private volatile int txToneHz;
+    /** 守候目标卫星名（ENTER 的 TLE 名，命令77 写入电台屏）。 */
+    private volatile String activeSatName = "";
+    /** 最新一帧 DOPPLER 的电台卫星屏参数（写频线程在每帧命令77 前读取最新值）。 */
+    private volatile double satAzDeg = Double.NaN;
+    private volatile double satElDeg = Double.NaN;
+    private volatile double satRangeKm = Double.NaN;
+    private volatile double satAltKm = Double.NaN;
+    private volatile int satNextAosSec;
+    /** 命令77 电台屏推送只提示一次。 */
+    private volatile boolean satInfoReported;
     /** 是否已经真正让电台进过卫星模式（用于 EXIT/看门狗决定是否要恢复）。 */
     private volatile boolean radioEngaged;
 
@@ -250,6 +265,13 @@ public final class SatGuardBridge {
         finalBeaconSent = false;
         rxToneHz = 0;
         txToneHz = 0;
+        activeSatName = "";
+        satAzDeg = Double.NaN;
+        satElDeg = Double.NaN;
+        satRangeKm = Double.NaN;
+        satAltKm = Double.NaN;
+        satNextAosSec = 0;
+        satInfoReported = false;
         // 停止守候期定时信标并复位状态
         ui.removeCallbacks(beaconTick);
         satBeaconTimerArmed = false;
@@ -291,6 +313,13 @@ public final class SatGuardBridge {
                 manager.setTxGuard(AprsIsManager.TX_GUARD_PREP);
             }
             String name = intent.getStringExtra(EXTRA_SAT_NAME);
+            activeSatName = name == null ? "" : name;
+            satAzDeg = Double.NaN;
+            satElDeg = Double.NaN;
+            satRangeKm = Double.NaN;
+            satAltKm = Double.NaN;
+            satNextAosSec = 0;
+            satInfoReported = false;
             long aos = intent.getLongExtra(EXTRA_AOS_MS, 0L);
             double el = intent.getDoubleExtra(EXTRA_EL_DEG, Double.NaN);
             String profile = intent.getStringExtra(EXTRA_PROFILE_JSON);
@@ -347,9 +376,19 @@ public final class SatGuardBridge {
             final double rx = intent.getDoubleExtra(EXTRA_RX_MHZ, Double.NaN);
             final double tx = intent.getDoubleExtra(EXTRA_TX_MHZ, Double.NaN);
             double vr = intent.getDoubleExtra(EXTRA_RANGE_RATE, Double.NaN);
+            double az = intent.getDoubleExtra(EXTRA_AZ_DEG, Double.NaN);
+            double el = intent.getDoubleExtra(EXTRA_EL_DEG, Double.NaN);
+            double rangeKm = intent.getDoubleExtra(EXTRA_RANGE_KM, Double.NaN);
+            double satAltKm = intent.getDoubleExtra(EXTRA_SAT_ALT_KM, Double.NaN);
+            int nextAosSec = intent.getIntExtra(EXTRA_NEXT_AOS_SEC, 0);
+            satAzDeg = az;
+            satElDeg = el;
+            satRangeKm = rangeKm;
+            satAltKm = satAltKm;
+            satNextAosSec = nextAosSec;
             line = String.format(Locale.US,
-                    "DOPPLER req=%s catnum=%d seq=%d timeMs=%d rx=%.6f tx=%.6f vr=%+.4f",
-                    req, catnum, seq, time, rx, tx, vr);
+                    "DOPPLER req=%s catnum=%d seq=%d timeMs=%d rx=%.6f tx=%.6f vr=%+.4f az=%.1f el=%.1f range=%.0f alt=%.0f aosSec=%d",
+                    req, catnum, seq, time, rx, tx, vr, az, el, rangeKm, satAltKm, nextAosSec);
             emit(line);
             // 纯下行档（SSTV/气象/遥测）tx=0 是合法的，只要有 rx 就应写频；
             // 要求 rx>0 && tx>0 会把所有接收型卫星挡在门外（JAMX01 p3 即如此）。
@@ -409,6 +448,15 @@ public final class SatGuardBridge {
                 emit("TxGuard 已全拦截，最后信标" + (sent ? "已发出" : "未发出（电台呼号/定位/连接原因）")
                         + "，开始写频进卫星模式");
             }
+            // 电台卫星屏：命令77 数据（卫星名/方位/仰角/斜距/高度/下次AOS），随写频一起下发。
+            if (!satInfoReported) {
+                satInfoReported = true;
+                emit(String.format(Locale.US,
+                        "电台卫星屏：命令77 随写频每秒下发 name=%s az=%.1f el=%.1f range=%.0f alt=%.0f aos=%ds",
+                        activeSatName, satAzDeg, satElDeg, satRangeKm, satAltKm, satNextAosSec));
+            }
+            r.setSatelliteInfo(new RadioChannelReader.SatelliteInfo(
+                    activeSatName, satAzDeg, satElDeg, satRangeKm, satAltKm, satNextAosSec));
             int rxTone = rxToneHz;
             int txTone = txToneHz;
             String result;

@@ -221,6 +221,12 @@ public final class RadioChannelReader {
     private int satUpdateCount;
     /** 卫星模式写频方式：true=命令35 已成功；false=回退 scratch 信道。 */
     private volatile boolean satFreqModeOk;
+    /** 电台卫星屏内容（命令77）：由卫星联动写频前设置，随命令35 每秒下发。 */
+    private volatile SatelliteInfo satInfo;
+    /** 命令77 连续失败后的退避截止时刻（ms），避免每拍都等超时拖慢写频。 */
+    private long satInfoSkipUntilMs;
+    /** 命令77 发送失败日志只报一次。 */
+    private boolean satInfoFailLogged;
     /** 电台自身已定位（GET_POSITION 读到有效经纬度）→ 不再喂坐标。 */
     private boolean radioHasFix;
     /** 上次查询电台自身定位状态的时刻（每 60 秒查一次，不必每次喂前都查）。 */
@@ -864,6 +870,97 @@ public final class RadioChannelReader {
     }
 
     /**
+     * 电台卫星屏数据（组 2 命令 77 SET_SATELLITE_INFO，30 字节）。
+     * 数值由卫星插件每秒随 DOPPLER 事件推来：卫星方位/仰角/斜距/轨道高度/下次 AOS 倒计时。
+     * 电台屏左列显示这些值，右列由电台自身传感器算天线对准偏差。
+     */
+    public static final class SatelliteInfo {
+        public final String name;
+        public final double azDeg;
+        public final double elDeg;
+        public final double rangeKm;
+        public final double altKm;
+        public final int nextAosSec;
+
+        public SatelliteInfo(String name, double azDeg, double elDeg,
+                             double rangeKm, double altKm, int nextAosSec) {
+            this.name = name == null ? "" : name;
+            this.azDeg = azDeg;
+            this.elDeg = elDeg;
+            this.rangeKm = rangeKm;
+            this.altKm = altKm;
+            this.nextAosSec = nextAosSec;
+        }
+    }
+
+    /** 供卫星联动在每帧写频前更新电台卫星屏数据。 */
+    public void setSatelliteInfo(SatelliteInfo info) {
+        this.satInfo = info;
+    }
+
+    /**
+     * 组 2 命令 77 的 30 字节载荷（全部大端）：
+     * [0..19] 卫星名 UTF-8（NUL 补齐）；[20..21] 方位 deg×128；
+     * [22..23] 仰角 int16 deg×256（有符号）；[24..25] 斜距 km；
+     * [26..27] 卫星高度 km；[28..29] 下次 AOS 倒计时秒。
+     */
+    static byte[] buildSatelliteInfoBody(SatelliteInfo info) {
+        byte[] b = new byte[30];
+        if (info == null) return b;
+        byte[] nb = info.name.getBytes(Charset.forName("UTF-8"));
+        System.arraycopy(nb, 0, b, 0, Math.min(20, nb.length));
+        int az = clampRound(info.azDeg * 128.0, 0, 0xFFFF);
+        int el = clampRound(info.elDeg * 256.0, -32768, 32767);
+        int range = clampRound(info.rangeKm, 0, 0xFFFF);
+        int alt = clampRound(info.altKm, 0, 0xFFFF);
+        int aos = Math.max(0, Math.min(0xFFFF, info.nextAosSec));
+        b[20] = (byte) ((az >>> 8) & 0xFF);
+        b[21] = (byte) (az & 0xFF);
+        b[22] = (byte) ((el >> 8) & 0xFF);
+        b[23] = (byte) (el & 0xFF);
+        b[24] = (byte) ((range >>> 8) & 0xFF);
+        b[25] = (byte) (range & 0xFF);
+        b[26] = (byte) ((alt >>> 8) & 0xFF);
+        b[27] = (byte) (alt & 0xFF);
+        b[28] = (byte) ((aos >>> 8) & 0xFF);
+        b[29] = (byte) (aos & 0xFF);
+        return b;
+    }
+
+    private static int clampRound(double v, int min, int max) {
+        if (Double.isNaN(v)) return 0;
+        long r = Math.round(v);
+        if (r < min) return min;
+        if (r > max) return max;
+        return (int) r;
+    }
+
+    /**
+     * 随命令35 前发一帧命令77（先 77 后 35，与 HTCommander 顺序一致）。
+     * 命令77 只负责电台屏左列显示，失败不影响写频；连续失败后 60 秒内不再重试。
+     */
+    private void sendSatelliteInfo() throws InterruptedException {
+        SatelliteInfo info = satInfo;
+        if (info == null) return;
+        long now = System.currentTimeMillis();
+        if (now < satInfoSkipUntilMs) return;
+        CommandReply r = sendCommandSync(BASIC_GROUP, CMD_SET_SATELLITE_INFO,
+                buildSatelliteInfoBody(info), 1500);
+        boolean ok = r != null && r.status == STATUS_SUCCESS;
+        if (ok) {
+            satInfoFailLogged = false;
+            return;
+        }
+        satInfoSkipUntilMs = now + 60000L;
+        if (!satInfoFailLogged) {
+            satInfoFailLogged = true;
+            Log.w(TAG, "命令77 卫星信息发送失败（不影响写频："
+                    + (r == null ? "无响应" : "status=0x" + Integer.toHexString(r.status))
+                    + "），60 秒内跳过电台屏更新");
+        }
+    }
+
+    /**
      * 进入卫星频率模式。成功置 satModeActive；命令35 失败则回退 scratch 信道写频。
      * 调用前会保存现场（设置 + 当前信道），退出时恢复。必须在后台线程调用（阻塞）。
      *
@@ -881,6 +978,7 @@ public final class RadioChannelReader {
                 satSavedSettings = readRadioSettings();
                 satSavedChannelId = readActiveChannelId();
             }
+            sendSatelliteInfo();   // 先写电台卫星屏（命令77），再写频（命令35）
             CommandReply rep = sendCommandSync(BASIC_GROUP, CMD_FREQ_MODE_SET_PAR,
                     buildFreqModePar(rxMHz, txMHz, rxToneHz, txToneHz, 0x03));
             boolean ok = rep != null && rep.status == STATUS_SUCCESS;
@@ -909,6 +1007,7 @@ public final class RadioChannelReader {
         int low = satUpdateCount < 2 ? 0x03 : 0x00;
         try {
             if (satFreqModeOk) {
+                sendSatelliteInfo();   // 每帧先 77 再 35，电台屏卫星方位/仰角/倒计时同步刷新
                 CommandReply rep = sendCommandSync(BASIC_GROUP, CMD_FREQ_MODE_SET_PAR,
                         buildFreqModePar(rxMHz, txMHz, rxToneHz, txToneHz, low));
                 satUpdateCount++;
@@ -988,6 +1087,9 @@ public final class RadioChannelReader {
         satSavedSettings = null;
         satSavedChannelId = -1;
         satUpdateCount = 0;
+        satInfo = null;
+        satInfoSkipUntilMs = 0;
+        satInfoFailLogged = false;
         return sb.toString();
     }
 
