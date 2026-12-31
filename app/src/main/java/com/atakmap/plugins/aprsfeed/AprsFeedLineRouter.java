@@ -126,7 +126,7 @@ public final class AprsFeedLineRouter {
      * Extracts the full route segment from a raw TNC2 line
      * ({@code SRC>DST,path1,path2:data}) — the part between {@code >} and {@code :},
      * e.g. {@code APFM02,TCPIP*,qAC,T2NANJING} for
-     * {@code BD6KMQ-15>APFM02,TCPIP*,qAC,T2NANJING:...}.
+     * {@code N0ABC-15>APFM02,TCPIP*,qAC,T2NANJING:...}.
      *
      * <p>The first element (DST) is kept on purpose: digipeaters like
      * {@code APFM02} sit in the DST field, so path filters must match the whole

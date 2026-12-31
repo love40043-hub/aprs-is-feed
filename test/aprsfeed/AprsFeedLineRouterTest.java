@@ -69,7 +69,7 @@ public class AprsFeedLineRouterTest {
 
         // 5) Path segment extracted (DST kept — APFMO lives there)
         Rec r5 = new Rec();
-        AprsFeedLineRouter.route("BD6KMQ-15>APFM02,TCPIP*,qAC,T2NANJING:!3107.65N/12131.00E-",
+        AprsFeedLineRouter.route("N0ABC-15>APFM02,TCPIP*,qAC,T2NANJING:!3107.65N/12131.00E-",
                 new AprsIsFilter(Collections.emptyList()), r5);
         check("path extracted", "APFM02,TCPIP*,qAC,T2NANJING".equals(r5.lastPath), true);
 
